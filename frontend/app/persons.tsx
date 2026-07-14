@@ -10,7 +10,8 @@ import {
   TextInput,
   RefreshControl,
   Linking,
-  Platform
+  Platform,
+  ActionSheetIOS
 } from 'react-native';
 import { useRouter, useLocalSearchParams } from 'expo-router';
 import { Ionicons } from '@expo/vector-icons';
@@ -144,14 +145,76 @@ export default function PersonsScreen() {
   };
 
   const openMaps = (address: string) => {
-    if (address && address.trim()) {
-      const url = Platform.select({
-        ios: `maps://app?q=${encodeURIComponent(address)}`,
-        android: `geo:0,0?q=${encodeURIComponent(address)}`,
-      });
-      Linking.openURL(url!).catch(() => {
-        Alert.alert('Error', 'No se pudo abrir Maps');
-      });
+    if (!address || !address.trim()) return;
+
+    const encodedAddress = encodeURIComponent(address);
+    
+    const options = [
+      {
+        name: 'Google Maps',
+        url: Platform.select({
+          ios: `comgooglemaps://?q=${encodedAddress}`,
+          android: `google.navigation:q=${encodedAddress}`,
+        }),
+        webUrl: `https://www.google.com/maps/search/?api=1&query=${encodedAddress}`,
+      },
+      {
+        name: 'Waze',
+        url: `waze://?q=${encodedAddress}`,
+        webUrl: `https://waze.com/ul?q=${encodedAddress}`,
+      },
+      {
+        name: 'Apple Maps',
+        url: `maps://app?q=${encodedAddress}`,
+        webUrl: null,
+      },
+    ];
+
+    if (Platform.OS === 'ios') {
+      ActionSheetIOS.showActionSheetWithOptions(
+        {
+          options: [...options.map(o => o.name), 'Cancelar'],
+          cancelButtonIndex: options.length,
+          title: 'Abrir con:',
+        },
+        (buttonIndex) => {
+          if (buttonIndex < options.length) {
+            const selected = options[buttonIndex];
+            Linking.canOpenURL(selected.url!).then((supported) => {
+              if (supported) {
+                Linking.openURL(selected.url!);
+              } else if (selected.webUrl) {
+                Linking.openURL(selected.webUrl);
+              } else {
+                Alert.alert('Error', `${selected.name} no está instalado`);
+              }
+            });
+          }
+        }
+      );
+    } else {
+      // Android: Show custom alert
+      Alert.alert(
+        'Abrir con:',
+        'Selecciona la app de navegación',
+        [
+          ...options.map(option => ({
+            text: option.name,
+            onPress: () => {
+              Linking.canOpenURL(option.url!).then((supported) => {
+                if (supported) {
+                  Linking.openURL(option.url!);
+                } else if (option.webUrl) {
+                  Linking.openURL(option.webUrl);
+                } else {
+                  Alert.alert('Error', `${option.name} no está instalado`);
+                }
+              });
+            },
+          })),
+          { text: 'Cancelar', style: 'cancel' },
+        ]
+      );
     }
   };
 
@@ -163,6 +226,20 @@ export default function PersonsScreen() {
       return { name: 'call' as const, color: '#F39C12' };
     }
     return { name: 'ellipse-outline' as const, color: '#BDC3C7' };
+  };
+
+  const getTipoEntregaIcon = (tipo: string) => {
+    const tipoLower = tipo.toLowerCase().trim();
+    if (tipoLower.includes('tank')) {
+      return { type: 'icon' as const, name: 'car' as const, color: '#3498DB' };
+    }
+    if (tipoLower.includes('caminando')) {
+      return { type: 'icon' as const, name: 'walk' as const, color: '#9B59B6' };
+    }
+    if (tipoLower.includes('pendiente')) {
+      return { type: 'text' as const, text: 'Pendiente', color: '#E74C3C' };
+    }
+    return null;
   };
 
   if (loading) {
@@ -225,6 +302,9 @@ export default function PersonsScreen() {
           const antesContacto = item.antes_contacto;
           const antesNotas = item.antes_notas;
           
+          // Get tipo entrega icon
+          const tipoIcon = getTipoEntregaIcon(item.tipo_entrega);
+          
           return (
             <TouchableOpacity
               style={styles.personCard}
@@ -234,6 +314,14 @@ export default function PersonsScreen() {
               <View style={styles.personInfo}>
                 <View style={styles.nameRow}>
                   <Text style={styles.personName}>{item.nombre}</Text>
+                  {tipoIcon && tipoIcon.type === 'icon' && (
+                    <Ionicons name={tipoIcon.name} size={18} color={tipoIcon.color} />
+                  )}
+                  {tipoIcon && tipoIcon.type === 'text' && (
+                    <Text style={[styles.pendienteBadge, { color: tipoIcon.color }]}>
+                      {tipoIcon.text}
+                    </Text>
+                  )}
                   {antesContacto !== null && (
                     <View style={[
                       styles.contactBadge,
@@ -397,6 +485,10 @@ const styles = StyleSheet.create({
     fontSize: 10,
     fontWeight: 'bold',
     color: '#fff',
+  },
+  pendienteBadge: {
+    fontSize: 11,
+    fontWeight: 'bold',
   },
   notasText: {
     fontSize: 13,

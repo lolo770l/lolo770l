@@ -10,7 +10,8 @@ import {
   ActivityIndicator,
   KeyboardAvoidingView,
   Platform,
-  Linking
+  Linking,
+  ActionSheetIOS
 } from 'react-native';
 import { useRouter, useLocalSearchParams } from 'expo-router';
 import { Ionicons } from '@expo/vector-icons';
@@ -122,12 +123,76 @@ export default function PersonDetailScreen() {
   };
 
   const openMaps = () => {
-    if (person.direccion && person.direccion.trim()) {
-      const url = Platform.select({
-        ios: `maps://app?q=${encodeURIComponent(person.direccion)}`,
-        android: `geo:0,0?q=${encodeURIComponent(person.direccion)}`,
-      });
-      Linking.openURL(url!);
+    if (!person.direccion || !person.direccion.trim()) return;
+
+    const encodedAddress = encodeURIComponent(person.direccion);
+    
+    const options = [
+      {
+        name: 'Google Maps',
+        url: Platform.select({
+          ios: `comgooglemaps://?q=${encodedAddress}`,
+          android: `google.navigation:q=${encodedAddress}`,
+        }),
+        webUrl: `https://www.google.com/maps/search/?api=1&query=${encodedAddress}`,
+      },
+      {
+        name: 'Waze',
+        url: `waze://?q=${encodedAddress}`,
+        webUrl: `https://waze.com/ul?q=${encodedAddress}`,
+      },
+      {
+        name: 'Apple Maps',
+        url: `maps://app?q=${encodedAddress}`,
+        webUrl: null,
+      },
+    ];
+
+    if (Platform.OS === 'ios') {
+      ActionSheetIOS.showActionSheetWithOptions(
+        {
+          options: [...options.map(o => o.name), 'Cancelar'],
+          cancelButtonIndex: options.length,
+          title: 'Abrir con:',
+        },
+        (buttonIndex) => {
+          if (buttonIndex < options.length) {
+            const selected = options[buttonIndex];
+            Linking.canOpenURL(selected.url!).then((supported) => {
+              if (supported) {
+                Linking.openURL(selected.url!);
+              } else if (selected.webUrl) {
+                Linking.openURL(selected.webUrl);
+              } else {
+                Alert.alert('Error', `${selected.name} no está instalado`);
+              }
+            });
+          }
+        }
+      );
+    } else {
+      // Android: Show custom alert
+      Alert.alert(
+        'Abrir con:',
+        'Selecciona la app de navegación',
+        [
+          ...options.map(option => ({
+            text: option.name,
+            onPress: () => {
+              Linking.canOpenURL(option.url!).then((supported) => {
+                if (supported) {
+                  Linking.openURL(option.url!);
+                } else if (option.webUrl) {
+                  Linking.openURL(option.webUrl);
+                } else {
+                  Alert.alert('Error', `${option.name} no está instalado`);
+                }
+              });
+            },
+          })),
+          { text: 'Cancelar', style: 'cancel' },
+        ]
+      );
     }
   };
 
