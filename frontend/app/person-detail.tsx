@@ -54,9 +54,9 @@ export default function PersonDetailScreen() {
   }, [antesContacto, antesNotas]);
 
   // After visit state
-  const [despuesEncontrado, setDespuesEncontrado] = useState<boolean>(person.despues_encontrado ?? false);
-  const [despuesEntregado, setDespuesEntregado] = useState<boolean>(person.despues_entregado ?? false);
-  const [despuesQueHizo, setDespuesQueHizo] = useState<string[]>([]);
+  const [despuesEncontrado, setDespuesEncontrado] = useState<boolean | null>(person.despues_encontrado ?? null);
+  const [despuesEntregado, setDespuesEntregado] = useState<boolean | null>(person.despues_entregado ?? null);
+  const [despuesQueHizo, setDespuesQueHizo] = useState<{ [key: string]: number }>({});
   const [despuesQueHizoTexto, setDespuesQueHizoTexto] = useState('');
   const [despuesObservaciones, setDespuesObservaciones] = useState('');
   const [savingAfter, setSavingAfter] = useState(false);
@@ -64,16 +64,23 @@ export default function PersonDetailScreen() {
 
   const queHizoOptions = ['tfilin', 'vela', 'mezuza', 'ois', 'kit', 'dvar tora'];
 
-  const toggleQueHizo = (option: string) => {
-    let newQueHizo: string[];
-    if (despuesQueHizo.includes(option)) {
-      newQueHizo = despuesQueHizo.filter(item => item !== option);
-    } else {
-      newQueHizo = [...despuesQueHizo, option];
-    }
+  const incrementQueHizo = (option: string) => {
+    const newQueHizo = { ...despuesQueHizo };
+    newQueHizo[option] = (newQueHizo[option] || 0) + 1;
     setDespuesQueHizo(newQueHizo);
-    // Auto-save after a short delay
     setTimeout(() => autoSaveAfterVisit(newQueHizo, despuesQueHizoTexto), 1000);
+  };
+
+  const decrementQueHizo = (option: string) => {
+    const newQueHizo = { ...despuesQueHizo };
+    if (newQueHizo[option] && newQueHizo[option] > 0) {
+      newQueHizo[option]--;
+      if (newQueHizo[option] === 0) {
+        delete newQueHizo[option];
+      }
+      setDespuesQueHizo(newQueHizo);
+      setTimeout(() => autoSaveAfterVisit(newQueHizo, despuesQueHizoTexto), 1000);
+    }
   };
 
   const handleSaveBeforeVisit = async () => {
@@ -107,12 +114,22 @@ export default function PersonDetailScreen() {
     }
   };
 
-  const autoSaveAfterVisit = async (queHizoList?: string[], queHizoText?: string) => {
+  const autoSaveAfterVisit = async (queHizoDict?: { [key: string]: number }, queHizoText?: string) => {
     if (autoSaving || savingAfter) return;
     
     setAutoSaving(true);
     try {
       const email = await storage.getItem('user_email', '');
+      
+      // Convert dict to array format for backend
+      const queHizoArray: string[] = [];
+      const dict = queHizoDict || despuesQueHizo;
+      Object.keys(dict).forEach(key => {
+        const count = dict[key];
+        for (let i = 0; i < count; i++) {
+          queHizoArray.push(key);
+        }
+      });
       
       await fetch(
         `${EXPO_PUBLIC_BACKEND_URL}/api/persons/${encodeURIComponent(location)}/after-visit`,
@@ -126,7 +143,7 @@ export default function PersonDetailScreen() {
             row_index: person.row_index,
             encontrado: despuesEncontrado,
             entregado: despuesEntregado,
-            que_hizo: queHizoList || despuesQueHizo,
+            que_hizo: queHizoArray,
             que_hizo_texto: queHizoText !== undefined ? queHizoText : despuesQueHizoTexto,
             observaciones: despuesObservaciones,
           }),
@@ -441,52 +458,129 @@ export default function PersonDetailScreen() {
         <View style={styles.section}>
           <Text style={styles.sectionTitle}>Después de Ir</Text>
           
-          <TouchableOpacity
-            style={styles.checkboxRow}
-            onPress={() => {
-              setDespuesEncontrado(!despuesEncontrado);
-              setTimeout(() => autoSaveAfterVisit(), 1000);
-            }}
-          >
-            <Ionicons
-              name={despuesEncontrado ? 'checkbox' : 'square-outline'}
-              size={24}
-              color={despuesEncontrado ? '#27AE60' : '#BDC3C7'}
-            />
-            <Text style={styles.checkboxLabel}>¿Se encontró a la persona?</Text>
-          </TouchableOpacity>
+          <Text style={styles.inputLabel}>¿Se encontró a la persona?</Text>
+          <View style={styles.buttonRow}>
+            <TouchableOpacity
+              style={[
+                styles.radioButton,
+                despuesEncontrado === true && styles.radioButtonGreen
+              ]}
+              onPress={() => {
+                setDespuesEncontrado(true);
+                setTimeout(() => autoSaveAfterVisit(), 1000);
+              }}
+            >
+              <Text style={[
+                styles.radioButtonText,
+                despuesEncontrado === true && styles.radioButtonTextActive
+              ]}>
+                Se encontró
+              </Text>
+            </TouchableOpacity>
+            
+            <TouchableOpacity
+              style={[
+                styles.radioButton,
+                despuesEncontrado === false && styles.radioButtonRed
+              ]}
+              onPress={() => {
+                setDespuesEncontrado(false);
+                setTimeout(() => autoSaveAfterVisit(), 1000);
+              }}
+            >
+              <Text style={[
+                styles.radioButtonText,
+                despuesEncontrado === false && styles.radioButtonTextActive
+              ]}>
+                No se encontró
+              </Text>
+            </TouchableOpacity>
+          </View>
 
-          <TouchableOpacity
-            style={styles.checkboxRow}
-            onPress={() => {
-              setDespuesEntregado(!despuesEntregado);
-              setTimeout(() => autoSaveAfterVisit(), 1000);
-            }}
-          >
-            <Ionicons
-              name={despuesEntregado ? 'checkbox' : 'square-outline'}
-              size={24}
-              color={despuesEntregado ? '#27AE60' : '#BDC3C7'}
-            />
-            <Text style={styles.checkboxLabel}>¿Se entregó?</Text>
-          </TouchableOpacity>
+          <Text style={styles.inputLabel}>¿Se entregó?</Text>
+          <View style={styles.buttonRow}>
+            <TouchableOpacity
+              style={[
+                styles.radioButton,
+                despuesEntregado === true && styles.radioButtonGreen
+              ]}
+              onPress={() => {
+                setDespuesEntregado(true);
+                setTimeout(() => autoSaveAfterVisit(), 1000);
+              }}
+            >
+              <Text style={[
+                styles.radioButtonText,
+                despuesEntregado === true && styles.radioButtonTextActive
+              ]}>
+                Entregado
+              </Text>
+            </TouchableOpacity>
+            
+            <TouchableOpacity
+              style={[
+                styles.radioButton,
+                despuesEntregado === false && styles.radioButtonRed
+              ]}
+              onPress={() => {
+                setDespuesEntregado(false);
+                setTimeout(() => autoSaveAfterVisit(), 1000);
+              }}
+            >
+              <Text style={[
+                styles.radioButtonText,
+                despuesEntregado === false && styles.radioButtonTextActive
+              ]}>
+                No entregado
+              </Text>
+            </TouchableOpacity>
+          </View>
 
           <Text style={styles.inputLabel}>¿Qué se hizo?</Text>
-          <View style={styles.checkboxGrid}>
-            {queHizoOptions.map((option) => (
-              <TouchableOpacity
-                key={option}
-                style={styles.checkboxRow}
-                onPress={() => toggleQueHizo(option)}
-              >
-                <Ionicons
-                  name={despuesQueHizo.includes(option) ? 'checkbox' : 'square-outline'}
-                  size={24}
-                  color={despuesQueHizo.includes(option) ? '#4A90E2' : '#BDC3C7'}
-                />
-                <Text style={styles.checkboxLabel}>{option}</Text>
-              </TouchableOpacity>
-            ))}
+          <View style={styles.queHizoGrid}>
+            {queHizoOptions.map((option) => {
+              const count = despuesQueHizo[option] || 0;
+              const isSelected = count > 0;
+              
+              return (
+                <View key={option} style={styles.queHizoItem}>
+                  <TouchableOpacity
+                    style={[
+                      styles.queHizoButton,
+                      isSelected && styles.queHizoButtonActive
+                    ]}
+                    onPress={() => incrementQueHizo(option)}
+                  >
+                    <Text style={[
+                      styles.queHizoButtonText,
+                      isSelected && styles.queHizoButtonTextActive
+                    ]}>
+                      {option}
+                    </Text>
+                  </TouchableOpacity>
+                  
+                  {isSelected && (
+                    <View style={styles.counterControls}>
+                      <TouchableOpacity
+                        style={styles.counterButton}
+                        onPress={() => decrementQueHizo(option)}
+                      >
+                        <Ionicons name="remove" size={16} color="#fff" />
+                      </TouchableOpacity>
+                      
+                      <Text style={styles.counterText}>{count}</Text>
+                      
+                      <TouchableOpacity
+                        style={styles.counterButton}
+                        onPress={() => incrementQueHizo(option)}
+                      >
+                        <Ionicons name="add" size={16} color="#fff" />
+                      </TouchableOpacity>
+                    </View>
+                  )}
+                </View>
+              );
+            })}
           </View>
 
           <Text style={styles.inputLabel}>Otros (escribe libremente):</Text>
@@ -640,16 +734,90 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     marginBottom: 12,
   },
-  checkboxGrid: {
-    flexDirection: 'row',
-    flexWrap: 'wrap',
-    gap: 8,
-    marginBottom: 16,
-  },
   checkboxLabel: {
     fontSize: 16,
     color: '#2C3E50',
     marginLeft: 8,
+  },
+  buttonRow: {
+    flexDirection: 'row',
+    gap: 12,
+    marginBottom: 16,
+  },
+  radioButton: {
+    flex: 1,
+    backgroundColor: '#F8F9FA',
+    borderRadius: 8,
+    padding: 14,
+    borderWidth: 2,
+    borderColor: '#E1E8ED',
+    alignItems: 'center',
+  },
+  radioButtonGreen: {
+    backgroundColor: '#27AE60',
+    borderColor: '#27AE60',
+  },
+  radioButtonRed: {
+    backgroundColor: '#E74C3C',
+    borderColor: '#E74C3C',
+  },
+  radioButtonText: {
+    fontSize: 15,
+    fontWeight: '600',
+    color: '#2C3E50',
+  },
+  radioButtonTextActive: {
+    color: '#fff',
+  },
+  queHizoGrid: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: 12,
+    marginBottom: 16,
+  },
+  queHizoItem: {
+    alignItems: 'center',
+  },
+  queHizoButton: {
+    backgroundColor: '#F8F9FA',
+    borderRadius: 8,
+    paddingVertical: 10,
+    paddingHorizontal: 16,
+    borderWidth: 2,
+    borderColor: '#E1E8ED',
+  },
+  queHizoButtonActive: {
+    backgroundColor: '#4A90E2',
+    borderColor: '#4A90E2',
+  },
+  queHizoButtonText: {
+    fontSize: 14,
+    fontWeight: '600',
+    color: '#2C3E50',
+  },
+  queHizoButtonTextActive: {
+    color: '#fff',
+  },
+  counterControls: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    marginTop: 6,
+  },
+  counterButton: {
+    backgroundColor: '#4A90E2',
+    width: 28,
+    height: 28,
+    borderRadius: 14,
+    justifyContent: 'center',
+    alignItems: 'center',
+  },
+  counterText: {
+    fontSize: 16,
+    fontWeight: 'bold',
+    color: '#4A90E2',
+    minWidth: 24,
+    textAlign: 'center',
   },
   inputLabel: {
     fontSize: 14,
