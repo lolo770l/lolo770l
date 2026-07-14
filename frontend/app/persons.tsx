@@ -155,6 +155,20 @@ export default function PersonsScreen() {
     }
   };
 
+  const getAddressForMaps = (person: Person) => {
+    // Try direccion first, then observaciones, then referencia
+    if (person.direccion && person.direccion.trim()) {
+      return person.direccion;
+    }
+    if (person.observaciones && person.observaciones.trim()) {
+      return person.observaciones;
+    }
+    if (person.referencia && person.referencia.trim()) {
+      return person.referencia;
+    }
+    return '';
+  };
+
   const getStatusIcon = (person: Person) => {
     if (person.despues_entregado) {
       return { name: 'checkmark-circle' as const, color: '#27AE60' };
@@ -219,7 +233,8 @@ export default function PersonsScreen() {
         renderItem={({ item }) => {
           const status = getStatusIcon(item);
           const hasWhatsApp = item.whatsapp && item.whatsapp.trim() !== '';
-          const hasDireccion = item.direccion && item.direccion.trim() !== '';
+          const addressForMaps = getAddressForMaps(item);
+          const hasDireccion = addressForMaps !== '';
           
           // Get antes de ir status
           const antesContacto = item.antes_contacto;
@@ -258,7 +273,7 @@ export default function PersonsScreen() {
                     style={styles.iconButton}
                     onPress={(e) => {
                       e.stopPropagation();
-                      openMaps(item.direccion);
+                      openMaps(addressForMaps);
                     }}
                   >
                     <Ionicons name="location" size={20} color="#E74C3C" />

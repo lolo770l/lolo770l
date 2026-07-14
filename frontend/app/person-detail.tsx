@@ -122,10 +122,20 @@ export default function PersonDetailScreen() {
   };
 
   const openMaps = () => {
-    if (person.direccion) {
+    // Try direccion first, then observaciones, then referencia
+    let address = '';
+    if (person.direccion && person.direccion.trim()) {
+      address = person.direccion;
+    } else if (person.observaciones && person.observaciones.trim()) {
+      address = person.observaciones;
+    } else if (person.referencia && person.referencia.trim()) {
+      address = person.referencia;
+    }
+    
+    if (address) {
       const url = Platform.select({
-        ios: `maps://app?q=${encodeURIComponent(person.direccion)}`,
-        android: `geo:0,0?q=${encodeURIComponent(person.direccion)}`,
+        ios: `maps://app?q=${encodeURIComponent(address)}`,
+        android: `geo:0,0?q=${encodeURIComponent(address)}`,
       });
       Linking.openURL(url!);
     }
@@ -172,11 +182,13 @@ export default function PersonDetailScreen() {
             </View>
           )}
 
-          {person.direccion && (
+          {(person.direccion || person.observaciones || person.referencia) && (
             <TouchableOpacity style={styles.infoRow} onPress={openMaps}>
               <Ionicons name="location" size={20} color="#E74C3C" />
               <Text style={styles.infoLabel}>Dirección:</Text>
-              <Text style={[styles.infoValue, styles.linkText]}>{person.direccion}</Text>
+              <Text style={[styles.infoValue, styles.linkText]}>
+                {person.direccion || person.observaciones || person.referencia}
+              </Text>
             </TouchableOpacity>
           )}
 
@@ -213,7 +225,7 @@ export default function PersonDetailScreen() {
 
         {/* Before Visit Section */}
         <View style={styles.section}>
-          <Text style={styles.sectionTitle}>Antes de Ir (Solo en la app)</Text>
+          <Text style={styles.sectionTitle}>Antes de Ir</Text>
           
           <Text style={styles.inputLabel}>Estado de contacto:</Text>
           <View style={styles.buttonGroup}>
@@ -288,7 +300,7 @@ export default function PersonDetailScreen() {
 
         {/* After Visit Section */}
         <View style={styles.section}>
-          <Text style={styles.sectionTitle}>Después de Ir (Se guarda en Excel)</Text>
+          <Text style={styles.sectionTitle}>Después de Ir</Text>
           
           <TouchableOpacity
             style={styles.checkboxRow}
