@@ -4,27 +4,36 @@ import {
   Text,
   TouchableOpacity,
   StyleSheet,
-  FlatList,
+  SectionList,
   ActivityIndicator,
-  Alert
+  Alert,
+  Switch
 } from 'react-native';
 import { useRouter } from 'expo-router';
 import { Ionicons } from '@expo/vector-icons';
 import { storage } from '@/src/utils/storage';
+import { useTheme } from '@/src/contexts/ThemeContext';
 
 const EXPO_PUBLIC_BACKEND_URL = process.env.EXPO_PUBLIC_BACKEND_URL;
 
 interface Location {
   name: string;
   sheet_id: string;
+  province: string;
+}
+
+interface Section {
+  title: string;
+  data: Location[];
 }
 
 export default function LocationsScreen() {
-  const [locations, setLocations] = useState<Location[]>([]);
+  const [sections, setSections] = useState<Section[]>([]);
   const [loading, setLoading] = useState(true);
   const [userEmail, setUserEmail] = useState('');
   const [isSuperAdmin, setIsSuperAdmin] = useState(false);
   const router = useRouter();
+  const { isDark, toggleTheme, colors } = useTheme();
 
   useEffect(() => {
     loadLocations();
@@ -51,8 +60,27 @@ export default function LocationsScreen() {
         throw new Error('Error al cargar localidades');
       }
 
-      const data = await response.json();
-      setLocations(data);
+      const data: Location[] = await response.json();
+      
+      // Group by province
+      const grouped: { [key: string]: Location[] } = {};
+      data.forEach(location => {
+        const province = location.province || 'Sin Provincia';
+        if (!grouped[province]) {
+          grouped[province] = [];
+        }
+        grouped[province].push(location);
+      });
+
+      // Convert to sections array
+      const sectionsArray: Section[] = Object.keys(grouped)
+        .sort()
+        .map(province => ({
+          title: province,
+          data: grouped[province],
+        }));
+
+      setSections(sectionsArray);
     } catch (error) {
       console.error('Error loading locations:', error);
       Alert.alert('Error', 'No se pudieron cargar las localidades');
@@ -77,44 +105,67 @@ export default function LocationsScreen() {
 
   if (loading) {
     return (
-      <View style={styles.loadingContainer}>
-        <ActivityIndicator size="large" color="#4A90E2" />
-        <Text style={styles.loadingText}>Cargando localidades...</Text>
+      <View style={[styles.loadingContainer, { backgroundColor: colors.background }]}>
+        <ActivityIndicator size="large" color={colors.primary} />
+        <Text style={[styles.loadingText, { color: colors.textSecondary }]}>
+          Cargando localidades...
+        </Text>
       </View>
     );
   }
 
   return (
-    <View style={styles.container}>
-      <View style={styles.header}>
+    <View style={[styles.container, { backgroundColor: colors.background }]}>
+      <View style={[styles.header, { backgroundColor: colors.card, borderBottomColor: colors.border }]}>
         <View style={styles.headerLeft}>
-          <Text style={styles.title}>Selecciona Localidad</Text>
-          <Text style={styles.userEmail}>{userEmail}</Text>
+          <Text style={[styles.title, { color: colors.text }]}>Localidades</Text>
+          <Text style={[styles.userEmail, { color: colors.textSecondary }]}>{userEmail}</Text>
         </View>
         <View style={styles.headerRight}>
+          <View style={styles.themeToggle}>
+            <Ionicons 
+              name={isDark ? "moon" : "sunny"} 
+              size={20} 
+              color={colors.textSecondary} 
+            />
+            <Switch
+              value={isDark}
+              onValueChange={toggleTheme}
+              trackColor={{ false: colors.border, true: colors.primary }}
+              thumbColor="#fff"
+            />
+          </View>
           {isSuperAdmin && (
             <TouchableOpacity onPress={handleManageUsers} style={styles.manageButton}>
-              <Ionicons name="people" size={24} color="#4A90E2" />
+              <Ionicons name="people" size={24} color={colors.primary} />
             </TouchableOpacity>
           )}
           <TouchableOpacity onPress={handleLogout} style={styles.logoutButton}>
-            <Ionicons name="log-out-outline" size={24} color="#E74C3C" />
+            <Ionicons name="log-out-outline" size={24} color={colors.danger} />
           </TouchableOpacity>
         </View>
       </View>
 
-      <FlatList
-        data={locations}
+      <SectionList
+        sections={sections}
         keyExtractor={(item) => item.sheet_id}
         contentContainerStyle={styles.listContent}
+        renderSectionHeader={({ section: { title } }) => (
+          <View style={[styles.sectionHeader, { backgroundColor: colors.background }]}>
+            <Ionicons name="locate" size={20} color={colors.primary} />
+            <Text style={[styles.sectionHeaderText, { color: colors.text }]}>
+              {title}
+            </Text>
+          </View>
+        )}
         renderItem={({ item }) => (
           <TouchableOpacity
-            style={styles.locationCard}
+            style={[styles.locationCard, { backgroundColor: colors.card, borderColor: colors.border }]}
             onPress={() => handleSelectLocation(item)}
           >
-            <Ionicons name="location" size={32} color="#4A90E2" />
-            <Text style={styles.locationName}>{item.name}</Text>
-            <Ionicons name="chevron-forward" size={24} color="#BDC3C7" />
+            <Ionicons name="location" size={32} color={colors.primary} />
+            <Text style={[styles.locationName, { color: colors.text }]}>{item.name}</Text>
+            <Ionicons name="chevron-forward" size={24} color={colors.textSecondary} />
           </TouchableOpacity>
         )}
       />
@@ -125,28 +176,23 @@ export default function LocationsScreen() {
 const styles = StyleSheet.create({
   container: {
     flex: 1,
-    backgroundColor: '#F5F7FA',
   },
   loadingContainer: {
     flex: 1,
     justifyContent: 'center',
     alignItems: 'center',
-    backgroundColor: '#F5F7FA',
   },
   loadingText: {
     marginTop: 16,
     fontSize: 16,
-    color: '#7F8C8D',
   },
   header: {
-    backgroundColor: '#fff',
     padding: 24,
     paddingTop: 60,
     flexDirection: 'row',
     justifyContent: 'space-between',
     alignItems: 'center',
     borderBottomWidth: 1,
-    borderBottomColor: '#E1E8ED',
   },
   headerLeft: {
     flex: 1,
@@ -154,15 +200,19 @@ const styles = StyleSheet.create({
   headerRight: {
     flexDirection: 'row',
     gap: 12,
+    alignItems: 'center',
+  },
+  themeToggle: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
   },
   title: {
     fontSize: 24,
     fontWeight: 'bold',
-    color: '#2C3E50',
   },
   userEmail: {
     fontSize: 14,
-    color: '#7F8C8D',
     marginTop: 4,
   },
   manageButton: {
@@ -174,11 +224,22 @@ const styles = StyleSheet.create({
   listContent: {
     padding: 16,
   },
+  sectionHeader: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    paddingVertical: 12,
+    paddingHorizontal: 4,
+    gap: 8,
+    marginTop: 8,
+  },
+  sectionHeaderText: {
+    fontSize: 18,
+    fontWeight: 'bold',
+  },
   locationCard: {
-    backgroundColor: '#fff',
     borderRadius: 12,
     padding: 20,
-    marginBottom: 16,
+    marginBottom: 12,
     flexDirection: 'row',
     alignItems: 'center',
     shadowColor: '#000',
@@ -186,12 +247,12 @@ const styles = StyleSheet.create({
     shadowOpacity: 0.1,
     shadowRadius: 4,
     elevation: 3,
+    borderWidth: 1,
   },
   locationName: {
     flex: 1,
     fontSize: 18,
     fontWeight: '600',
-    color: '#2C3E50',
     marginLeft: 16,
   },
 });

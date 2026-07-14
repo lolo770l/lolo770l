@@ -68,6 +68,7 @@ class UserListResponse(BaseModel):
 class LocationInfo(BaseModel):
     name: str
     sheet_id: str
+    province: Optional[str] = "Sin Provincia"
 
 class PersonData(BaseModel):
     row_index: int
@@ -180,9 +181,65 @@ async def login(auth_req: AuthRequest):
 
 @api_router.get("/locations", response_model=List[LocationInfo])
 async def get_locations(email: str = Header(None, alias="authorization")):
-    """Get list of available locations"""
+    """Get list of available locations grouped by province"""
     await verify_email(email)
-    return [LocationInfo(name=name, sheet_id=sheet_id) for name, sheet_id in LOCATIONS.items()]
+    
+    locations_list = []
+    for name, sheet_id in LOCATIONS.items():
+        # Analyze province by reading addresses
+        try:
+            def get_province():
+                sheet = gc.open_by_key(sheet_id).sheet1
+                all_values = safe_sheet_operation(sheet.get_all_values)
+                
+                if len(all_values) < 2:
+                    return "Sin Provincia"
+                
+                # Find direccion column
+                headers = all_values[0]
+                direccion_col = None
+                for i, header in enumerate(headers):
+                    if 'direccion primaria' in str(header).lower():
+                        direccion_col = i
+                        break
+                
+                if not direccion_col:
+                    return "Sin Provincia"
+                
+                # Count provinces in addresses
+                province_counts = {}
+                provinces = ['buenos aires', 'córdoba', 'santa fe', 'mendoza', 'tucumán', 
+                           'entre ríos', 'salta', 'chaco', 'corrientes', 'misiones', 
+                           'santiago del estero', 'san juan', 'jujuy', 'río negro', 
+                           'neuquén', 'formosa', 'chubut', 'san luis', 'catamarca', 
+                           'la rioja', 'la pampa', 'santa cruz', 'tierra del fuego']
+                
+                for row in all_values[1:]:
+                    if len(row) > direccion_col:
+                        direccion = str(row[direccion_col]).lower()
+                        for province in provinces:
+                            if province in direccion:
+                                province_counts[province] = province_counts.get(province, 0) + 1
+                
+                # Return most common province
+                if province_counts:
+                    most_common = max(province_counts, key=province_counts.get)
+                    return most_common.title()
+                
+                return "Sin Provincia"
+            
+            province = await asyncio.to_thread(get_province)
+        except Exception as e:
+            logger.error(f"Error analyzing province for {name}: {str(e)}")
+            province = "Sin Provincia"
+        
+        locations_list.append({
+            "name": name,
+            "sheet_id": sheet_id,
+            "province": province
+        })
+    
+    return locations_list
 
 @api_router.get("/users", response_model=List[UserListResponse])
 async def get_users(email: str = Header(None, alias="authorization")):
