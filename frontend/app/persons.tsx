@@ -144,7 +144,7 @@ export default function PersonsScreen() {
   };
 
   const openMaps = (address: string) => {
-    if (address) {
+    if (address && address.trim()) {
       const url = Platform.select({
         ios: `maps://app?q=${encodeURIComponent(address)}`,
         android: `geo:0,0?q=${encodeURIComponent(address)}`,
@@ -153,20 +153,6 @@ export default function PersonsScreen() {
         Alert.alert('Error', 'No se pudo abrir Maps');
       });
     }
-  };
-
-  const getAddressForMaps = (person: Person) => {
-    // Try direccion first, then observaciones, then referencia
-    if (person.direccion && person.direccion.trim()) {
-      return person.direccion;
-    }
-    if (person.observaciones && person.observaciones.trim()) {
-      return person.observaciones;
-    }
-    if (person.referencia && person.referencia.trim()) {
-      return person.referencia;
-    }
-    return '';
   };
 
   const getStatusIcon = (person: Person) => {
@@ -233,8 +219,7 @@ export default function PersonsScreen() {
         renderItem={({ item }) => {
           const status = getStatusIcon(item);
           const hasWhatsApp = item.whatsapp && item.whatsapp.trim() !== '';
-          const addressForMaps = getAddressForMaps(item);
-          const hasDireccion = addressForMaps !== '';
+          const hasDireccion = item.direccion && item.direccion.trim() !== '';
           
           // Get antes de ir status
           const antesContacto = item.antes_contacto;
@@ -273,7 +258,7 @@ export default function PersonsScreen() {
                     style={styles.iconButton}
                     onPress={(e) => {
                       e.stopPropagation();
-                      openMaps(addressForMaps);
+                      openMaps(item.direccion);
                     }}
                   >
                     <Ionicons name="location" size={20} color="#E74C3C" />

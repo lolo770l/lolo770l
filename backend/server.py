@@ -278,22 +278,21 @@ async def get_persons(location_name: str, email: str = Header(None, alias="autho
         base_cols = {}
         for i, header in enumerate(headers):
             header_lower = str(header).lower().strip()
-            if 'nombre' in header_lower:
+            if header_lower == 'nombre':
                 base_cols['nombre'] = i
-            elif 'whatsapp' in header_lower or 'celular' in header_lower:
+            elif 'whatsapp' in header_lower:
                 base_cols['whatsapp'] = i
-            elif 'otros' in header_lower or 'contacto' in header_lower:
-                if 'otros' not in base_cols:  # Take first match
-                    base_cols['otros'] = i
-            elif 'direccion' in header_lower or 'dirección' in header_lower:
+            elif 'otros' in header_lower:
+                base_cols['otros'] = i
+            elif 'direccion primaria' in header_lower or (header_lower == 'direccion primaria'):
                 base_cols['direccion'] = i
-            elif 'mail' in header_lower or 'email' in header_lower or 'e-mail' in header_lower:
+            elif header_lower == 'email' or 'mail' in header_lower:
                 base_cols['mail'] = i
-            elif 'referencia' in header_lower:
+            elif header_lower == 'referencia':
                 base_cols['referencia'] = i
-            elif 'observacion' in header_lower:
+            elif 'obsevacion' in header_lower or 'observacion' in header_lower:
                 base_cols['observaciones'] = i
-            elif 'tipo' in header_lower and 'entrega' in header_lower:
+            elif 'tipo' in header_lower and 'visita' in header_lower:
                 base_cols['tipo_entrega'] = i
         
         # Set defaults if not found
