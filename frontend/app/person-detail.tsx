@@ -32,7 +32,6 @@ interface Person {
   antes_contacto: boolean | null;
   antes_notas: string | null;
   despues_encontrado: boolean | null;
-  despues_entregado: boolean | null;
   despues_que_hizo: string | null;
 }
 
@@ -55,7 +54,6 @@ export default function PersonDetailScreen() {
 
   // After visit state
   const [despuesEncontrado, setDespuesEncontrado] = useState<boolean | null>(person.despues_encontrado ?? null);
-  const [despuesEntregado, setDespuesEntregado] = useState<boolean | null>(person.despues_entregado ?? null);
   const [despuesQueHizo, setDespuesQueHizo] = useState<{ [key: string]: number }>({});
   const [despuesQueHizoTexto, setDespuesQueHizoTexto] = useState('');
   const [despuesObservaciones, setDespuesObservaciones] = useState('');
@@ -142,7 +140,6 @@ export default function PersonDetailScreen() {
           body: JSON.stringify({
             row_index: person.row_index,
             encontrado: despuesEncontrado,
-            entregado: despuesEntregado,
             que_hizo: queHizoArray,
             que_hizo_texto: queHizoText !== undefined ? queHizoText : despuesQueHizoTexto,
             observaciones: despuesObservaciones,
@@ -172,7 +169,6 @@ export default function PersonDetailScreen() {
           body: JSON.stringify({
             row_index: person.row_index,
             encontrado: despuesEncontrado,
-            entregado: despuesEntregado,
             que_hizo: despuesQueHizo,
             observaciones: despuesObservaciones,
           }),
@@ -493,45 +489,6 @@ export default function PersonDetailScreen() {
                 despuesEncontrado === false && styles.radioButtonTextActive
               ]}>
                 No se encontró
-              </Text>
-            </TouchableOpacity>
-          </View>
-
-          <Text style={styles.inputLabel}>¿Se entregó?</Text>
-          <View style={styles.buttonRow}>
-            <TouchableOpacity
-              style={[
-                styles.radioButton,
-                despuesEntregado === true && styles.radioButtonGreen
-              ]}
-              onPress={() => {
-                setDespuesEntregado(true);
-                setTimeout(() => autoSaveAfterVisit(), 1000);
-              }}
-            >
-              <Text style={[
-                styles.radioButtonText,
-                despuesEntregado === true && styles.radioButtonTextActive
-              ]}>
-                Entregado
-              </Text>
-            </TouchableOpacity>
-            
-            <TouchableOpacity
-              style={[
-                styles.radioButton,
-                despuesEntregado === false && styles.radioButtonRed
-              ]}
-              onPress={() => {
-                setDespuesEntregado(false);
-                setTimeout(() => autoSaveAfterVisit(), 1000);
-              }}
-            >
-              <Text style={[
-                styles.radioButtonText,
-                despuesEntregado === false && styles.radioButtonTextActive
-              ]}>
-                No entregado
               </Text>
             </TouchableOpacity>
           </View>

@@ -135,6 +135,9 @@ export default function LocationsScreen() {
               thumbColor="#fff"
             />
           </View>
+          <TouchableOpacity onPress={() => router.push('/statistics')} style={styles.statsButton}>
+            <Ionicons name="stats-chart" size={24} color={colors.primary} />
+          </TouchableOpacity>
           {isSuperAdmin && (
             <TouchableOpacity onPress={handleManageUsers} style={styles.manageButton}>
               <Ionicons name="people" size={24} color={colors.primary} />
@@ -216,6 +219,9 @@ const styles = StyleSheet.create({
     marginTop: 4,
   },
   manageButton: {
+    padding: 8,
+  },
+  statsButton: {
     padding: 8,
   },
   logoutButton: {

@@ -83,7 +83,6 @@ class PersonData(BaseModel):
     antes_contacto: Optional[bool] = None
     antes_notas: Optional[str] = None
     despues_encontrado: Optional[bool] = None
-    despues_entregado: Optional[bool] = None
     despues_que_hizo: Optional[str] = None
 
 class UpdateBeforeVisit(BaseModel):
@@ -93,9 +92,8 @@ class UpdateBeforeVisit(BaseModel):
 
 class UpdateAfterVisit(BaseModel):
     row_index: int
-    encontrado: bool
-    entregado: bool
-    que_hizo: List[str]  # Checkboxes
+    encontrado: Optional[bool] = None
+    que_hizo: List[str]  # Items list
     que_hizo_texto: str  # Free text
     observaciones: str
 
@@ -399,28 +397,19 @@ async def get_persons(location_name: str, email: str = Header(None, alias="autho
             # Get current round data
             round_data = row[round_col_index] if round_col_index and len(row) > round_col_index else ''
             
-            # Parse round data - New format: "Encontrado/No encontrado - Entregado/No entregado - Texto"
+            # Parse round data - Format: "Encontrado/No encontrado - items - texto"
             despues_encontrado = None
-            despues_entregado = None
             despues_que_hizo = None
             
             if round_data and round_data.strip():
-                # New format parsing
-                if 'Encontrado' in round_data or 'No encontrado' in round_data:
-                    if 'No encontrado' in round_data:
-                        despues_encontrado = False
-                    else:
-                        despues_encontrado = True
-                    
-                    if 'No entregado' in round_data:
-                        despues_entregado = False
-                    elif 'Entregado' in round_data:
-                        despues_entregado = True
-                    
-                    # Extract custom text (everything after the second dash)
-                    parts = round_data.split(' - ', 2)
-                    if len(parts) > 2:
-                        despues_que_hizo = parts[2]
+                # Parse encontrado status
+                if 'No encontrado' in round_data:
+                    despues_encontrado = False
+                elif 'Encontrado' in round_data:
+                    despues_encontrado = True
+                
+                # Store the full string for display (minus the encontrado part)
+                despues_que_hizo = round_data
             
             person = PersonData(
                 row_index=idx,
@@ -435,7 +424,6 @@ async def get_persons(location_name: str, email: str = Header(None, alias="autho
                 antes_contacto=None,  # Will be loaded from local storage on frontend
                 antes_notas=None,
                 despues_encontrado=despues_encontrado,
-                despues_entregado=despues_entregado,
                 despues_que_hizo=despues_que_hizo
             )
             persons.append(person)
@@ -478,31 +466,27 @@ async def update_after_visit(
             
             # Build the cell value directly from user input
             parts = []
-            if update.encontrado:
-                parts.append("Encontrado")
-            else:
-                parts.append("No encontrado")
-            
-            if update.entregado:
-                parts.append("Entregado")
-            else:
-                parts.append("No entregado")
+            if update.encontrado is not None:
+                if update.encontrado:
+                    parts.append("Encontrado")
+                else:
+                    parts.append("No encontrado")
             
             # Add selected items from que_hizo list
             if update.que_hizo:
                 parts.extend(update.que_hizo)
             
             # Add free text if provided
-            if update.que_hizo_texto.strip():
+            if update.que_hizo_texto and update.que_hizo_texto.strip():
                 parts.append(update.que_hizo_texto.strip())
             
-            new_value = " - ".join(parts)
+            new_value = " - ".join(parts) if parts else ""
             
             # Update round column
             safe_sheet_operation(sheet.update_cell, update.row_index, round_col_index, new_value)
             
             # Update observaciones column if exists and has content
-            if observaciones_col_index and update.observaciones.strip():
+            if observaciones_col_index and update.observaciones and update.observaciones.strip():
                 safe_sheet_operation(sheet.update_cell, update.row_index, observaciones_col_index, update.observaciones.strip())
         
         await asyncio.to_thread(update_sheet)
@@ -591,6 +575,126 @@ async def get_location_stats(
     
     except Exception as e:
         logger.error(f"Error getting stats: {str(e)}")
+        raise HTTPException(status_code=500, detail=str(e))
+
+
+@api_router.get("/statistics")
+async def get_statistics(email: str = Header(None, alias="authorization")):
+    """Get aggregated statistics for 'Qué se hizo' items across all locations"""
+    await verify_email(email)
+    
+    # Define the items we want to track
+    tracked_items = ['tfilin', 'vela', 'mezuza', 'ois', 'kit', 'dvar tora']
+    
+    try:
+        def calculate_stats():
+            results = {
+                "by_location": {},
+                "by_province": {},
+                "general": {item: 0 for item in tracked_items},
+                "total_visits": 0,
+                "total_encontrados": 0
+            }
+            
+            for location_name, sheet_id in LOCATIONS.items():
+                try:
+                    sheet = gc.open_by_key(sheet_id).sheet1
+                    all_values = safe_sheet_operation(sheet.get_all_values)
+                    
+                    if len(all_values) < 2:
+                        continue
+                    
+                    headers = all_values[0]
+                    
+                    # Find the round column (5786)
+                    round_col_index = None
+                    direccion_col_index = None
+                    for i, header in enumerate(headers):
+                        if CURRENT_ROUND in str(header):
+                            round_col_index = i
+                        if 'direccion primaria' in str(header).lower():
+                            direccion_col_index = i
+                    
+                    if round_col_index is None:
+                        continue
+                    
+                    # Determine province from addresses
+                    province = "Sin Provincia"
+                    provinces = ['buenos aires', 'córdoba', 'santa fe', 'mendoza', 'tucumán', 
+                               'entre ríos', 'salta', 'chaco', 'corrientes', 'misiones', 
+                               'santiago del estero', 'san juan', 'jujuy', 'río negro', 
+                               'neuquén', 'formosa', 'chubut', 'san luis', 'catamarca', 
+                               'la rioja', 'la pampa', 'santa cruz', 'tierra del fuego']
+                    
+                    if direccion_col_index:
+                        province_counts = {}
+                        for row in all_values[1:]:
+                            if len(row) > direccion_col_index:
+                                direccion = str(row[direccion_col_index]).lower()
+                                for p in provinces:
+                                    if p in direccion:
+                                        province_counts[p] = province_counts.get(p, 0) + 1
+                        if province_counts:
+                            province = max(province_counts, key=province_counts.get).title()
+                    
+                    # Initialize location stats
+                    location_stats = {item: 0 for item in tracked_items}
+                    location_visits = 0
+                    location_encontrados = 0
+                    
+                    # Parse each row's round data
+                    for row in all_values[1:]:
+                        if len(row) <= round_col_index:
+                            continue
+                        
+                        round_data = str(row[round_col_index]).lower()
+                        if not round_data.strip():
+                            continue
+                        
+                        location_visits += 1
+                        results["total_visits"] += 1
+                        
+                        if 'encontrado' in round_data and 'no encontrado' not in round_data:
+                            location_encontrados += 1
+                            results["total_encontrados"] += 1
+                        
+                        # Count each tracked item
+                        for item in tracked_items:
+                            # Count occurrences of the item in the data
+                            count = round_data.count(item.lower())
+                            location_stats[item] += count
+                            results["general"][item] += count
+                    
+                    # Store location results
+                    results["by_location"][location_name] = {
+                        **location_stats,
+                        "visitas": location_visits,
+                        "encontrados": location_encontrados,
+                        "province": province
+                    }
+                    
+                    # Aggregate by province
+                    if province not in results["by_province"]:
+                        results["by_province"][province] = {item: 0 for item in tracked_items}
+                        results["by_province"][province]["visitas"] = 0
+                        results["by_province"][province]["encontrados"] = 0
+                    
+                    for item in tracked_items:
+                        results["by_province"][province][item] += location_stats[item]
+                    results["by_province"][province]["visitas"] += location_visits
+                    results["by_province"][province]["encontrados"] += location_encontrados
+                    
+                except Exception as e:
+                    logger.error(f"Error processing location {location_name}: {str(e)}")
+                    continue
+            
+            return results
+        
+        stats = await asyncio.to_thread(calculate_stats)
+        return stats
+    
+    except Exception as e:
+        logger.error(f"Error calculating statistics: {str(e)}")
         raise HTTPException(status_code=500, detail=str(e))
 
 # Include router
