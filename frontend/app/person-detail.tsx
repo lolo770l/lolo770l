@@ -49,36 +49,20 @@ export default function PersonDetailScreen() {
   const [despuesEncontrado, setDespuesEncontrado] = useState<boolean>(person.despues_encontrado ?? false);
   const [despuesEntregado, setDespuesEntregado] = useState<boolean>(person.despues_entregado ?? false);
   const [despuesQueHizo, setDespuesQueHizo] = useState(person.despues_que_hizo || '');
+  const [despuesObservaciones, setDespuesObservaciones] = useState('');
   const [savingAfter, setSavingAfter] = useState(false);
 
   const handleSaveBeforeVisit = async () => {
     setSavingBefore(true);
     try {
-      const email = await storage.getItem('user_email', '');
+      // Save to local storage only
+      const beforeVisitKey = `before_visit_${location}_${person.row_index}`;
+      await storage.setItem(beforeVisitKey, JSON.stringify({
+        contacto: antesContacto,
+        notas: antesNotas,
+      }));
       
-      const response = await fetch(
-        `${EXPO_PUBLIC_BACKEND_URL}/api/persons/${encodeURIComponent(location)}/before-visit`,
-        {
-          method: 'POST',
-          headers: {
-            'Content-Type': 'application/json',
-            'authorization': email,
-          },
-          body: JSON.stringify({
-            row_index: person.row_index,
-            contacto: antesContacto,
-            notas: antesNotas,
-          }),
-        }
-      );
-
-      const data = await response.json();
-
-      if (response.ok && data.success) {
-        Alert.alert('Éxito', 'Datos guardados correctamente');
-      } else {
-        throw new Error(data.detail || 'Error al guardar');
-      }
+      Alert.alert('Éxito', 'Datos guardados localmente');
     } catch (error) {
       console.error('Error saving before visit:', error);
       Alert.alert('Error', 'No se pudieron guardar los datos');
@@ -105,6 +89,7 @@ export default function PersonDetailScreen() {
             encontrado: despuesEncontrado,
             entregado: despuesEntregado,
             que_hizo: despuesQueHizo,
+            observaciones: despuesObservaciones,
           }),
         }
       );
@@ -112,7 +97,7 @@ export default function PersonDetailScreen() {
       const data = await response.json();
 
       if (response.ok && data.success) {
-        Alert.alert('Éxito', 'Datos guardados correctamente', [
+        Alert.alert('Éxito', 'Datos guardados en Google Sheets', [
           {
             text: 'OK',
             onPress: () => router.back(),
@@ -228,29 +213,60 @@ export default function PersonDetailScreen() {
 
         {/* Before Visit Section */}
         <View style={styles.section}>
-          <Text style={styles.sectionTitle}>Antes de Ir</Text>
+          <Text style={styles.sectionTitle}>Antes de Ir (Solo en la app)</Text>
           
-          <TouchableOpacity
-            style={styles.checkboxRow}
-            onPress={() => setAntesContacto(!antesContacto)}
-          >
-            <Ionicons
-              name={antesContacto ? 'checkbox' : 'square-outline'}
-              size={24}
-              color={antesContacto ? '#27AE60' : '#BDC3C7'}
-            />
-            <Text style={styles.checkboxLabel}>¿Se pudo contactar?</Text>
-          </TouchableOpacity>
+          <Text style={styles.inputLabel}>Estado de contacto:</Text>
+          <View style={styles.buttonGroup}>
+            <TouchableOpacity
+              style={[
+                styles.optionButton,
+                antesContacto === true && styles.optionButtonActiveGreen
+              ]}
+              onPress={() => setAntesContacto(true)}
+            >
+              <Ionicons
+                name="checkmark-circle"
+                size={20}
+                color={antesContacto === true ? '#fff' : '#27AE60'}
+              />
+              <Text style={[
+                styles.optionButtonText,
+                antesContacto === true && styles.optionButtonTextActive
+              ]}>
+                Se pudo contactar
+              </Text>
+            </TouchableOpacity>
+            
+            <TouchableOpacity
+              style={[
+                styles.optionButton,
+                antesContacto === false && styles.optionButtonActiveRed
+              ]}
+              onPress={() => setAntesContacto(false)}
+            >
+              <Ionicons
+                name="close-circle"
+                size={20}
+                color={antesContacto === false ? '#fff' : '#E74C3C'}
+              />
+              <Text style={[
+                styles.optionButtonText,
+                antesContacto === false && styles.optionButtonTextActive
+              ]}>
+                No se pudo contactar
+              </Text>
+            </TouchableOpacity>
+          </View>
 
-          <Text style={styles.inputLabel}>Notas de contacto:</Text>
+          <Text style={styles.inputLabel}>Notas:</Text>
           <TextInput
             style={styles.textArea}
-            placeholder="Anota cualquier detalle del contacto..."
+            placeholder="Anota cualquier detalle..."
             placeholderTextColor="#95A5A6"
             value={antesNotas}
             onChangeText={setAntesNotas}
             multiline
-            numberOfLines={4}
+            numberOfLines={3}
             textAlignVertical="top"
           />
 
@@ -264,7 +280,7 @@ export default function PersonDetailScreen() {
             ) : (
               <>
                 <Ionicons name="save" size={20} color="#fff" />
-                <Text style={styles.saveButtonText}>Guardar Contacto</Text>
+                <Text style={styles.saveButtonText}>Guardar (Local)</Text>
               </>
             )}
           </TouchableOpacity>
@@ -272,7 +288,7 @@ export default function PersonDetailScreen() {
 
         {/* After Visit Section */}
         <View style={styles.section}>
-          <Text style={styles.sectionTitle}>Después de Ir</Text>
+          <Text style={styles.sectionTitle}>Después de Ir (Se guarda en Excel)</Text>
           
           <TouchableOpacity
             style={styles.checkboxRow}
@@ -306,7 +322,19 @@ export default function PersonDetailScreen() {
             value={despuesQueHizo}
             onChangeText={setDespuesQueHizo}
             multiline
-            numberOfLines={4}
+            numberOfLines={3}
+            textAlignVertical="top"
+          />
+
+          <Text style={styles.inputLabel}>Observaciones:</Text>
+          <TextInput
+            style={styles.textArea}
+            placeholder="Observaciones adicionales..."
+            placeholderTextColor="#95A5A6"
+            value={despuesObservaciones}
+            onChangeText={setDespuesObservaciones}
+            multiline
+            numberOfLines={3}
             textAlignVertical="top"
           />
 
@@ -320,7 +348,7 @@ export default function PersonDetailScreen() {
             ) : (
               <>
                 <Ionicons name="checkmark-circle" size={20} color="#fff" />
-                <Text style={styles.saveButtonText}>Guardar Visita</Text>
+                <Text style={styles.saveButtonText}>Guardar en Excel</Text>
               </>
             )}
           </TouchableOpacity>
@@ -413,6 +441,37 @@ const styles = StyleSheet.create({
     fontWeight: '600',
     color: '#2C3E50',
     marginBottom: 8,
+    marginTop: 8,
+  },
+  buttonGroup: {
+    gap: 12,
+    marginBottom: 16,
+  },
+  optionButton: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    backgroundColor: '#F8F9FA',
+    borderRadius: 8,
+    padding: 14,
+    borderWidth: 2,
+    borderColor: '#E1E8ED',
+    gap: 10,
+  },
+  optionButtonActiveGreen: {
+    backgroundColor: '#27AE60',
+    borderColor: '#27AE60',
+  },
+  optionButtonActiveRed: {
+    backgroundColor: '#E74C3C',
+    borderColor: '#E74C3C',
+  },
+  optionButtonText: {
+    fontSize: 15,
+    fontWeight: '600',
+    color: '#2C3E50',
+  },
+  optionButtonTextActive: {
+    color: '#fff',
   },
   textArea: {
     backgroundColor: '#F8F9FA',

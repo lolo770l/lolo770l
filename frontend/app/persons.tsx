@@ -80,7 +80,25 @@ export default function PersonsScreen() {
       }
 
       const data = await response.json();
-      setPersons(data);
+      
+      // Load "antes de ir" data from local storage for each person
+      const personsWithLocalData = await Promise.all(
+        data.map(async (person: Person) => {
+          const beforeVisitKey = `before_visit_${location}_${person.row_index}`;
+          const beforeVisitData = await storage.getItem(beforeVisitKey, '');
+          if (beforeVisitData) {
+            const parsed = JSON.parse(beforeVisitData);
+            return {
+              ...person,
+              antes_contacto: parsed.contacto,
+              antes_notas: parsed.notas,
+            };
+          }
+          return person;
+        })
+      );
+      
+      setPersons(personsWithLocalData);
     } catch (error) {
       console.error('Error loading persons:', error);
       Alert.alert('Error', 'No se pudieron cargar los datos');
@@ -203,6 +221,10 @@ export default function PersonsScreen() {
           const hasWhatsApp = item.whatsapp && item.whatsapp.trim() !== '';
           const hasDireccion = item.direccion && item.direccion.trim() !== '';
           
+          // Get antes de ir status
+          const antesContacto = item.antes_contacto;
+          const antesNotas = item.antes_notas;
+          
           return (
             <TouchableOpacity
               style={styles.personCard}
@@ -210,7 +232,24 @@ export default function PersonsScreen() {
             >
               <Ionicons name={status.name} size={24} color={status.color} />
               <View style={styles.personInfo}>
-                <Text style={styles.personName}>{item.nombre}</Text>
+                <View style={styles.nameRow}>
+                  <Text style={styles.personName}>{item.nombre}</Text>
+                  {antesContacto !== null && (
+                    <View style={[
+                      styles.contactBadge,
+                      { backgroundColor: antesContacto ? '#27AE60' : '#E74C3C' }
+                    ]}>
+                      <Text style={styles.contactBadgeText}>
+                        {antesContacto ? 'Contactado' : 'No contactado'}
+                      </Text>
+                    </View>
+                  )}
+                </View>
+                {antesNotas && (
+                  <Text style={styles.notasText} numberOfLines={1}>
+                    {antesNotas}
+                  </Text>
+                )}
               </View>
               
               <View style={styles.actionButtons}>
@@ -338,10 +377,31 @@ const styles = StyleSheet.create({
     flex: 1,
     marginLeft: 12,
   },
+  nameRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    flexWrap: 'wrap',
+  },
   personName: {
     fontSize: 18,
     fontWeight: '600',
     color: '#2C3E50',
+  },
+  contactBadge: {
+    paddingHorizontal: 8,
+    paddingVertical: 3,
+    borderRadius: 10,
+  },
+  contactBadgeText: {
+    fontSize: 10,
+    fontWeight: 'bold',
+    color: '#fff',
+  },
+  notasText: {
+    fontSize: 13,
+    color: '#2C3E50',
+    marginTop: 4,
   },
   actionButtons: {
     flexDirection: 'row',

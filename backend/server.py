@@ -95,6 +95,7 @@ class UpdateAfterVisit(BaseModel):
     encontrado: bool
     entregado: bool
     que_hizo: str
+    observaciones: str
 
 # Retry decorator for Google Sheets API calls
 @retry(
@@ -328,31 +329,31 @@ async def get_persons(location_name: str, email: str = Header(None, alias="autho
             while len(row) < max(base_cols.values()) + 2:
                 row.append('')
             
-            # Get current round data (format: "contacto:true|notas:...|encontrado:true|entregado:true|que_hizo:...")
+            # Get current round data
             round_data = row[round_col_index] if round_col_index and len(row) > round_col_index else ''
             
-            # Parse round data
-            antes_contacto = None
-            antes_notas = None
+            # Parse round data - New format: "Encontrado/No encontrado - Entregado/No entregado - Texto"
             despues_encontrado = None
             despues_entregado = None
             despues_que_hizo = None
             
-            if round_data:
-                parts = round_data.split('|')
-                for part in parts:
-                    if ':' in part:
-                        key, value = part.split(':', 1)
-                        if key == 'contacto':
-                            antes_contacto = value.lower() == 'true'
-                        elif key == 'notas':
-                            antes_notas = value
-                        elif key == 'encontrado':
-                            despues_encontrado = value.lower() == 'true'
-                        elif key == 'entregado':
-                            despues_entregado = value.lower() == 'true'
-                        elif key == 'que_hizo':
-                            despues_que_hizo = value
+            if round_data and round_data.strip():
+                # New format parsing
+                if 'Encontrado' in round_data or 'No encontrado' in round_data:
+                    if 'No encontrado' in round_data:
+                        despues_encontrado = False
+                    else:
+                        despues_encontrado = True
+                    
+                    if 'No entregado' in round_data:
+                        despues_entregado = False
+                    elif 'Entregado' in round_data:
+                        despues_entregado = True
+                    
+                    # Extract custom text (everything after the second dash)
+                    parts = round_data.split(' - ', 2)
+                    if len(parts) > 2:
+                        despues_que_hizo = parts[2]
             
             person = PersonData(
                 row_index=idx,
@@ -364,8 +365,8 @@ async def get_persons(location_name: str, email: str = Header(None, alias="autho
                 referencia=row[base_cols['referencia']],
                 observaciones=row[base_cols['observaciones']],
                 tipo_entrega=row[base_cols['tipo_entrega']],
-                antes_contacto=antes_contacto,
-                antes_notas=antes_notas,
+                antes_contacto=None,  # Will be loaded from local storage on frontend
+                antes_notas=None,
                 despues_encontrado=despues_encontrado,
                 despues_entregado=despues_entregado,
                 despues_que_hizo=despues_que_hizo
@@ -376,61 +377,6 @@ async def get_persons(location_name: str, email: str = Header(None, alias="autho
     
     except Exception as e:
         logger.error(f"Error fetching persons: {str(e)}")
-        raise HTTPException(status_code=500, detail=str(e))
-
-@api_router.post("/persons/{location_name}/before-visit")
-async def update_before_visit(
-    location_name: str,
-    update: UpdateBeforeVisit,
-    email: str = Header(None, alias="authorization")
-):
-    """Update 'before visit' data for a person"""
-    await verify_email(email)
-    
-    if location_name not in LOCATIONS:
-        raise HTTPException(status_code=404, detail="Location not found")
-    
-    try:
-        def update_sheet():
-            sheet = gc.open_by_key(LOCATIONS[location_name]).sheet1
-            
-            # Get current data
-            headers = safe_sheet_operation(sheet.row_values, 1)
-            round_col_index = None
-            for i, header in enumerate(headers, start=1):
-                if CURRENT_ROUND in str(header):
-                    round_col_index = i
-                    break
-            
-            if not round_col_index:
-                raise ValueError(f"Column for round {CURRENT_ROUND} not found")
-            
-            # Get existing round data
-            cell_value = safe_sheet_operation(sheet.cell, update.row_index, round_col_index).value or ''
-            
-            # Parse existing data
-            data_dict = {}
-            if cell_value:
-                for part in cell_value.split('|'):
-                    if ':' in part:
-                        key, value = part.split(':', 1)
-                        data_dict[key] = value
-            
-            # Update before-visit data
-            data_dict['contacto'] = str(update.contacto).lower()
-            data_dict['notas'] = update.notas
-            
-            # Reconstruct the cell value
-            new_value = '|'.join([f"{k}:{v}" for k, v in data_dict.items()])
-            
-            # Update cell
-            safe_sheet_operation(sheet.update_cell, update.row_index, round_col_index, new_value)
-        
-        await asyncio.to_thread(update_sheet)
-        return {"success": True, "message": "Datos actualizados correctamente"}
-    
-    except Exception as e:
-        logger.error(f"Error updating before visit: {str(e)}")
         raise HTTPException(status_code=500, detail=str(e))
 
 @api_router.post("/persons/{location_name}/after-visit")
@@ -452,35 +398,40 @@ async def update_after_visit(
             # Get current data
             headers = safe_sheet_operation(sheet.row_values, 1)
             round_col_index = None
+            observaciones_col_index = None
+            
             for i, header in enumerate(headers, start=1):
                 if CURRENT_ROUND in str(header):
                     round_col_index = i
-                    break
+                if 'observacion' in str(header).lower():
+                    observaciones_col_index = i
             
             if not round_col_index:
                 raise ValueError(f"Column for round {CURRENT_ROUND} not found")
             
-            # Get existing round data
-            cell_value = safe_sheet_operation(sheet.cell, update.row_index, round_col_index).value or ''
+            # Build the cell value directly from user input
+            parts = []
+            if update.encontrado:
+                parts.append("Encontrado")
+            else:
+                parts.append("No encontrado")
             
-            # Parse existing data
-            data_dict = {}
-            if cell_value:
-                for part in cell_value.split('|'):
-                    if ':' in part:
-                        key, value = part.split(':', 1)
-                        data_dict[key] = value
+            if update.entregado:
+                parts.append("Entregado")
+            else:
+                parts.append("No entregado")
             
-            # Update after-visit data
-            data_dict['encontrado'] = str(update.encontrado).lower()
-            data_dict['entregado'] = str(update.entregado).lower()
-            data_dict['que_hizo'] = update.que_hizo
+            if update.que_hizo.strip():
+                parts.append(update.que_hizo.strip())
             
-            # Reconstruct the cell value
-            new_value = '|'.join([f"{k}:{v}" for k, v in data_dict.items()])
+            new_value = " - ".join(parts)
             
-            # Update cell
+            # Update round column
             safe_sheet_operation(sheet.update_cell, update.row_index, round_col_index, new_value)
+            
+            # Update observaciones column if exists and has content
+            if observaciones_col_index and update.observaciones.strip():
+                safe_sheet_operation(sheet.update_cell, update.row_index, observaciones_col_index, update.observaciones.strip())
         
         await asyncio.to_thread(update_sheet)
         return {"success": True, "message": "Datos actualizados correctamente"}
