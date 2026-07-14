@@ -23,6 +23,7 @@ export default function LocationsScreen() {
   const [locations, setLocations] = useState<Location[]>([]);
   const [loading, setLoading] = useState(true);
   const [userEmail, setUserEmail] = useState('');
+  const [isSuperAdmin, setIsSuperAdmin] = useState(false);
   const router = useRouter();
 
   useEffect(() => {
@@ -32,11 +33,13 @@ export default function LocationsScreen() {
   const loadLocations = async () => {
     try {
       const email = await storage.getItem('user_email', '');
+      const superAdmin = await storage.getItem('is_super_admin', 'false');
       if (!email) {
         router.replace('/');
         return;
       }
       setUserEmail(email);
+      setIsSuperAdmin(superAdmin === 'true');
 
       const response = await fetch(`${EXPO_PUBLIC_BACKEND_URL}/api/locations`, {
         headers: {
@@ -64,7 +67,12 @@ export default function LocationsScreen() {
 
   const handleLogout = async () => {
     await storage.removeItem('user_email');
+    await storage.removeItem('is_super_admin');
     router.replace('/');
+  };
+
+  const handleManageUsers = () => {
+    router.push('/manage-users');
   };
 
   if (loading) {
@@ -79,13 +87,20 @@ export default function LocationsScreen() {
   return (
     <View style={styles.container}>
       <View style={styles.header}>
-        <View>
+        <View style={styles.headerLeft}>
           <Text style={styles.title}>Selecciona Localidad</Text>
           <Text style={styles.userEmail}>{userEmail}</Text>
         </View>
-        <TouchableOpacity onPress={handleLogout} style={styles.logoutButton}>
-          <Ionicons name="log-out-outline" size={24} color="#E74C3C" />
-        </TouchableOpacity>
+        <View style={styles.headerRight}>
+          {isSuperAdmin && (
+            <TouchableOpacity onPress={handleManageUsers} style={styles.manageButton}>
+              <Ionicons name="people" size={24} color="#4A90E2" />
+            </TouchableOpacity>
+          )}
+          <TouchableOpacity onPress={handleLogout} style={styles.logoutButton}>
+            <Ionicons name="log-out-outline" size={24} color="#E74C3C" />
+          </TouchableOpacity>
+        </View>
       </View>
 
       <FlatList
@@ -133,6 +148,13 @@ const styles = StyleSheet.create({
     borderBottomWidth: 1,
     borderBottomColor: '#E1E8ED',
   },
+  headerLeft: {
+    flex: 1,
+  },
+  headerRight: {
+    flexDirection: 'row',
+    gap: 12,
+  },
   title: {
     fontSize: 24,
     fontWeight: 'bold',
@@ -142,6 +164,9 @@ const styles = StyleSheet.create({
     fontSize: 14,
     color: '#7F8C8D',
     marginTop: 4,
+  },
+  manageButton: {
+    padding: 8,
   },
   logoutButton: {
     padding: 8,

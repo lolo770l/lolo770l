@@ -8,7 +8,9 @@ import {
   ActivityIndicator,
   Alert,
   TextInput,
-  RefreshControl
+  RefreshControl,
+  Linking,
+  Platform
 } from 'react-native';
 import { useRouter, useLocalSearchParams } from 'expo-router';
 import { Ionicons } from '@expo/vector-icons';
@@ -114,6 +116,27 @@ export default function PersonsScreen() {
     });
   };
 
+  const openWhatsApp = (phone: string) => {
+    if (phone) {
+      const cleanPhone = phone.replace(/[^0-9]/g, '');
+      Linking.openURL(`whatsapp://send?phone=${cleanPhone}`).catch(() => {
+        Alert.alert('Error', 'No se pudo abrir WhatsApp');
+      });
+    }
+  };
+
+  const openMaps = (address: string) => {
+    if (address) {
+      const url = Platform.select({
+        ios: `maps://app?q=${encodeURIComponent(address)}`,
+        android: `geo:0,0?q=${encodeURIComponent(address)}`,
+      });
+      Linking.openURL(url!).catch(() => {
+        Alert.alert('Error', 'No se pudo abrir Maps');
+      });
+    }
+  };
+
   const getStatusIcon = (person: Person) => {
     if (person.despues_entregado) {
       return { name: 'checkmark-circle' as const, color: '#27AE60' };
@@ -177,6 +200,9 @@ export default function PersonsScreen() {
         }
         renderItem={({ item }) => {
           const status = getStatusIcon(item);
+          const hasWhatsApp = item.whatsapp && item.whatsapp.trim() !== '';
+          const hasDireccion = item.direccion && item.direccion.trim() !== '';
+          
           return (
             <TouchableOpacity
               style={styles.personCard}
@@ -185,12 +211,33 @@ export default function PersonsScreen() {
               <Ionicons name={status.name} size={24} color={status.color} />
               <View style={styles.personInfo}>
                 <Text style={styles.personName}>{item.nombre}</Text>
-                <Text style={styles.personAddress} numberOfLines={1}>
-                  {item.direccion}
-                </Text>
-                <Text style={styles.personType}>{item.tipo_entrega}</Text>
               </View>
-              <Ionicons name="chevron-forward" size={24} color="#BDC3C7" />
+              
+              <View style={styles.actionButtons}>
+                {hasDireccion && (
+                  <TouchableOpacity
+                    style={styles.iconButton}
+                    onPress={(e) => {
+                      e.stopPropagation();
+                      openMaps(item.direccion);
+                    }}
+                  >
+                    <Ionicons name="location" size={20} color="#E74C3C" />
+                  </TouchableOpacity>
+                )}
+                {hasWhatsApp && (
+                  <TouchableOpacity
+                    style={styles.iconButton}
+                    onPress={(e) => {
+                      e.stopPropagation();
+                      openWhatsApp(item.whatsapp);
+                    }}
+                  >
+                    <Ionicons name="logo-whatsapp" size={20} color="#25D366" />
+                  </TouchableOpacity>
+                )}
+                <Ionicons name="chevron-forward" size={20} color="#BDC3C7" style={styles.chevron} />
+              </View>
             </TouchableOpacity>
           );
         }}
@@ -295,17 +342,24 @@ const styles = StyleSheet.create({
     fontSize: 18,
     fontWeight: '600',
     color: '#2C3E50',
-    marginBottom: 4,
   },
-  personAddress: {
-    fontSize: 14,
-    color: '#7F8C8D',
-    marginBottom: 4,
+  actionButtons: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
   },
-  personType: {
-    fontSize: 12,
-    color: '#4A90E2',
-    fontWeight: '500',
+  iconButton: {
+    width: 36,
+    height: 36,
+    borderRadius: 18,
+    backgroundColor: '#F8F9FA',
+    justifyContent: 'center',
+    alignItems: 'center',
+    borderWidth: 1,
+    borderColor: '#E1E8ED',
+  },
+  chevron: {
+    marginLeft: 4,
   },
   emptyContainer: {
     alignItems: 'center',

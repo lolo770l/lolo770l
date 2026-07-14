@@ -194,6 +194,66 @@ backend:
       - working: false
         agent: "testing"
         comment: "FAILING with 500 error: 'Column for round 5786 not found'. The endpoint logic is correct but fails because CURRENT_ROUND='5786' doesn't exist in the sheet. Once CURRENT_ROUND is updated to an existing column (e.g., '5784'), this endpoint should work."
+  
+  - task: "User management - GET /api/users endpoint"
+    implemented: true
+    working: true
+    file: "backend/server.py"
+    stuck_count: 0
+    priority: "high"
+    needs_retesting: false
+    status_history:
+      - working: true
+        agent: "testing"
+        comment: "WORKING CORRECTLY. GET /api/users endpoint tested with super admin (lior.duek15@gmail.com) - successfully returns list of users including super admins and database users. Tested with regular user (test@example.com) - correctly returns 403 Forbidden. Authorization middleware working as expected."
+  
+  - task: "User management - POST /api/users/add endpoint"
+    implemented: true
+    working: true
+    file: "backend/server.py"
+    stuck_count: 0
+    priority: "high"
+    needs_retesting: false
+    status_history:
+      - working: true
+        agent: "testing"
+        comment: "WORKING CORRECTLY. POST /api/users/add endpoint tested: (1) Successfully adds new user testuser@mitzvatank.com, (2) Correctly rejects duplicate user with success=false, (3) Correctly rejects adding existing super admin with success=false. All validation working properly."
+  
+  - task: "User management - DELETE /api/users/{user_email} endpoint"
+    implemented: true
+    working: true
+    file: "backend/server.py"
+    stuck_count: 0
+    priority: "high"
+    needs_retesting: false
+    status_history:
+      - working: true
+        agent: "testing"
+        comment: "WORKING CORRECTLY. DELETE /api/users/{user_email} endpoint tested: (1) Successfully removes regular user and verified removal via login attempt, (2) Correctly rejects removing super admin with success=false, (3) Correctly rejects removing non-existent user with success=false. All validation working properly."
+  
+  - task: "User management - Updated auth/login with is_super_admin flag"
+    implemented: true
+    working: true
+    file: "backend/server.py"
+    stuck_count: 0
+    priority: "high"
+    needs_retesting: false
+    status_history:
+      - working: true
+        agent: "testing"
+        comment: "WORKING CORRECTLY. POST /api/auth/login endpoint updated to return is_super_admin flag. Tested: (1) Super admin lior.duek15@gmail.com returns is_super_admin=true, (2) Regular authorized user testuser@mitzvatank.com returns is_super_admin=false, (3) Unauthorized user returns success=false. All scenarios working correctly."
+  
+  - task: "User management - Authorization middleware"
+    implemented: true
+    working: true
+    file: "backend/server.py"
+    stuck_count: 0
+    priority: "high"
+    needs_retesting: false
+    status_history:
+      - working: true
+        agent: "testing"
+        comment: "WORKING CORRECTLY. Authorization middleware tested: (1) Regular users can access /api/locations and /api/persons endpoints, (2) Only super admins can access /api/users endpoints (regular users get 403), (3) verify_super_admin middleware correctly enforces super admin access. All authorization checks working properly."
 
 frontend:
   - task: "Login screen"
@@ -247,17 +307,18 @@ frontend:
 metadata:
   created_by: "main_agent"
   version: "1.0"
-  test_sequence: 1
+  test_sequence: 2
   run_ui: false
 
 test_plan:
   current_focus:
-    - "Authentication endpoint"
-    - "Get persons endpoint"
-    - "Update before visit endpoint"
-    - "Update after visit endpoint"
+    - "User management - GET /api/users endpoint"
+    - "User management - POST /api/users/add endpoint"
+    - "User management - DELETE /api/users/{user_email} endpoint"
+    - "User management - Updated auth/login with is_super_admin flag"
+    - "User management - Authorization middleware"
   stuck_tasks: []
-  test_all: true
+  test_all: false
   test_priority: "high_first"
 
 agent_communication:
@@ -265,3 +326,5 @@ agent_communication:
     message: "Initial implementation complete. All backend endpoints implemented with Google Sheets integration using gspread and Service Account. Frontend has 4 screens: login, locations, persons list, person detail. Ready for backend testing. Test credentials: lior.duek15@gmail.com and mitzvatankargentina@gmail.com. Location: Zarate. Sheet ID: 1Mwx_h3acbRt3MvqNCMSHZn91BrpS8gAwImd0-L2tMJ8. Current round: 5786."
   - agent: "testing"
     message: "Backend testing complete. CRITICAL ISSUE FOUND: CURRENT_ROUND constant is set to '5786' but this column doesn't exist in the Google Sheet. Actual sheet has rounds: 5784, 5783, 5782, 5781, etc. This causes both update endpoints to fail with 500 errors. Authentication (2/2 tests passed), Get Locations (1/1 passed), and Get Persons (1/1 passed) are all working correctly. Update endpoints (0/2 passed) fail due to missing column. FIX REQUIRED: Update CURRENT_ROUND='5786' to CURRENT_ROUND='5784' in backend/server.py line 37, or make it configurable/dynamic."
+  - agent: "testing"
+    message: "User management endpoints testing complete. ALL TESTS PASSED (11/11). New endpoints working correctly: (1) GET /api/users - returns list of users for super admins, rejects regular users with 403, (2) POST /api/users/add - adds new users, rejects duplicates and super admins, (3) DELETE /api/users/{user_email} - removes regular users, rejects removing super admins and non-existent users, (4) POST /api/auth/login - correctly returns is_super_admin flag (true for super admins, false for regular users), (5) Authorization middleware - regular users can access locations/persons, only super admins can access user management endpoints. MongoDB integration working properly for authorized_users collection."

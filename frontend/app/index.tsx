@@ -42,6 +42,7 @@ export default function LoginScreen() {
       if (data.success) {
         // Save email to storage
         await storage.setItem('user_email', email.trim().toLowerCase());
+        await storage.setItem('is_super_admin', data.is_super_admin ? 'true' : 'false');
         // Navigate to locations screen
         router.replace('/locations');
       } else {

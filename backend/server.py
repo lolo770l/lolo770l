@@ -26,8 +26,8 @@ scope = ['https://spreadsheets.google.com/feeds', 'https://www.googleapis.com/au
 creds = ServiceAccountCredentials.from_json_keyfile_name(ROOT_DIR / 'google_credentials.json', scope)
 gc = gspread.authorize(creds)
 
-# Authorized admin emails
-ADMIN_EMAILS = ['lior.duek15@gmail.com', 'mitzvatankargentina@gmail.com']
+# Super admin emails (can manage other users)
+SUPER_ADMIN_EMAILS = ['lior.duek15@gmail.com', 'mitzvatankargentina@gmail.com']
 
 # Location to Sheet ID mapping
 LOCATIONS = {
@@ -55,6 +55,15 @@ class AuthResponse(BaseModel):
     success: bool
     message: str
     email: Optional[str] = None
+    is_super_admin: Optional[bool] = False
+
+class AddUserRequest(BaseModel):
+    email: str
+
+class UserListResponse(BaseModel):
+    email: str
+    added_by: Optional[str] = None
+    created_at: Optional[str] = None
 
 class LocationInfo(BaseModel):
     name: str
@@ -105,23 +114,53 @@ def safe_sheet_operation(func, *args, **kwargs):
         raise HTTPException(status_code=500, detail="Error accessing Google Sheets")
 
 # Auth middleware
-def verify_email(authorization: str = Header(None)):
+async def verify_email(authorization: str = Header(None)):
     if not authorization:
         raise HTTPException(status_code=401, detail="Email required")
-    if authorization not in ADMIN_EMAILS:
-        raise HTTPException(status_code=403, detail="Unauthorized email")
+    
+    # Check if user is in super admins
+    if authorization in SUPER_ADMIN_EMAILS:
+        return authorization
+    
+    # Check if user is in database
+    user = await db.authorized_users.find_one({"email": authorization})
+    if user:
+        return authorization
+    
+    raise HTTPException(status_code=403, detail="Unauthorized email")
+
+async def verify_super_admin(authorization: str = Header(None)):
+    if not authorization:
+        raise HTTPException(status_code=401, detail="Email required")
+    if authorization not in SUPER_ADMIN_EMAILS:
+        raise HTTPException(status_code=403, detail="Only super admins can perform this action")
     return authorization
 
 # Routes
 @api_router.post("/auth/login", response_model=AuthResponse)
 async def login(auth_req: AuthRequest):
     """Verify if email is authorized"""
-    if auth_req.email in ADMIN_EMAILS:
+    email = auth_req.email.lower().strip()
+    
+    # Check if super admin
+    if email in SUPER_ADMIN_EMAILS:
         return AuthResponse(
             success=True,
             message="Acceso autorizado",
-            email=auth_req.email
+            email=email,
+            is_super_admin=True
         )
+    
+    # Check if in database
+    user = await db.authorized_users.find_one({"email": email})
+    if user:
+        return AuthResponse(
+            success=True,
+            message="Acceso autorizado",
+            email=email,
+            is_super_admin=False
+        )
+    
     return AuthResponse(
         success=False,
         message="Email no autorizado. Contacta al administrador."
@@ -130,13 +169,89 @@ async def login(auth_req: AuthRequest):
 @api_router.get("/locations", response_model=List[LocationInfo])
 async def get_locations(email: str = Header(None, alias="authorization")):
     """Get list of available locations"""
-    verify_email(email)
+    await verify_email(email)
     return [LocationInfo(name=name, sheet_id=sheet_id) for name, sheet_id in LOCATIONS.items()]
+
+@api_router.get("/users", response_model=List[UserListResponse])
+async def get_users(email: str = Header(None, alias="authorization")):
+    """Get list of authorized users (super admin only)"""
+    await verify_super_admin(email)
+    
+    # Get users from database
+    users = await db.authorized_users.find().to_list(1000)
+    
+    # Add super admins to the list
+    result = []
+    for admin_email in SUPER_ADMIN_EMAILS:
+        result.append(UserListResponse(
+            email=admin_email,
+            added_by="System",
+            created_at="N/A"
+        ))
+    
+    # Add database users
+    for user in users:
+        result.append(UserListResponse(
+            email=user.get("email"),
+            added_by=user.get("added_by", "Unknown"),
+            created_at=user.get("created_at", "Unknown")
+        ))
+    
+    return result
+
+@api_router.post("/users/add")
+async def add_user(
+    user_req: AddUserRequest,
+    email: str = Header(None, alias="authorization")
+):
+    """Add a new authorized user (super admin only)"""
+    await verify_super_admin(email)
+    
+    new_email = user_req.email.lower().strip()
+    
+    # Check if already exists
+    if new_email in SUPER_ADMIN_EMAILS:
+        return {"success": False, "message": "Este email ya es super administrador"}
+    
+    existing = await db.authorized_users.find_one({"email": new_email})
+    if existing:
+        return {"success": False, "message": "Este email ya está autorizado"}
+    
+    # Add to database
+    await db.authorized_users.insert_one({
+        "email": new_email,
+        "added_by": email,
+        "created_at": datetime.utcnow().isoformat()
+    })
+    
+    return {"success": True, "message": f"Usuario {new_email} agregado correctamente"}
+
+@api_router.delete("/users/{user_email}")
+async def remove_user(
+    user_email: str,
+    email: str = Header(None, alias="authorization")
+):
+    """Remove an authorized user (super admin only)"""
+    await verify_super_admin(email)
+    
+    user_email = user_email.lower().strip()
+    
+    # Cannot remove super admins
+    if user_email in SUPER_ADMIN_EMAILS:
+        return {"success": False, "message": "No se puede eliminar un super administrador"}
+    
+    # Remove from database
+    result = await db.authorized_users.delete_one({"email": user_email})
+    
+    if result.deleted_count > 0:
+        return {"success": True, "message": f"Usuario {user_email} eliminado correctamente"}
+    else:
+        return {"success": False, "message": "Usuario no encontrado"}
 
 @api_router.get("/persons/{location_name}", response_model=List[PersonData])
 async def get_persons(location_name: str, email: str = Header(None, alias="authorization")):
     """Get all persons from a specific location sheet"""
-    verify_email(email)
+    await verify_email(email)
     
     if location_name not in LOCATIONS:
         raise HTTPException(status_code=404, detail="Location not found")
@@ -270,7 +385,7 @@ async def update_before_visit(
     email: str = Header(None, alias="authorization")
 ):
     """Update 'before visit' data for a person"""
-    verify_email(email)
+    await verify_email(email)
     
     if location_name not in LOCATIONS:
         raise HTTPException(status_code=404, detail="Location not found")
@@ -325,7 +440,7 @@ async def update_after_visit(
     email: str = Header(None, alias="authorization")
 ):
     """Update 'after visit' data for a person"""
-    verify_email(email)
+    await verify_email(email)
     
     if location_name not in LOCATIONS:
         raise HTTPException(status_code=404, detail="Location not found")

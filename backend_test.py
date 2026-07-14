@@ -13,8 +13,11 @@ from typing import Dict, Any, List
 BACKEND_URL = "https://delivery-tracker-427.preview.emergentagent.com/api"
 
 # Test credentials
+SUPER_ADMIN_EMAIL = "lior.duek15@gmail.com"
+SUPER_ADMIN_EMAIL_2 = "mitzvatankargentina@gmail.com"
 AUTHORIZED_EMAIL = "lior.duek15@gmail.com"
 UNAUTHORIZED_EMAIL = "test@example.com"
+TEST_USER_EMAIL = "testuser@mitzvatank.com"
 TEST_LOCATION = "Zarate"
 
 # Colors for output
@@ -508,13 +511,516 @@ def test_update_after_visit(email: str, persons: List[Dict]):
         results.add_fail("Update After Visit", f"Exception: {str(e)}")
         return None
 
+# ============================================================================
+# USER MANAGEMENT TESTS
+# ============================================================================
+
+def test_auth_login_super_admin():
+    """Test authentication with super admin - should return is_super_admin: true"""
+    print(f"\n{BLUE}Testing: POST /api/auth/login (super admin flag){RESET}")
+    
+    try:
+        response = requests.post(
+            f"{BACKEND_URL}/auth/login",
+            json={"email": SUPER_ADMIN_EMAIL},
+            timeout=10
+        )
+        
+        if response.status_code != 200:
+            results.add_fail(
+                "Auth - Super Admin Flag",
+                f"Expected status 200, got {response.status_code}. Response: {response.text}"
+            )
+            return
+        
+        data = response.json()
+        
+        if not data.get("success"):
+            results.add_fail(
+                "Auth - Super Admin Flag",
+                f"Expected success=true, got {data}"
+            )
+            return
+        
+        if data.get("is_super_admin") != True:
+            results.add_fail(
+                "Auth - Super Admin Flag",
+                f"Expected is_super_admin=true for {SUPER_ADMIN_EMAIL}, got {data.get('is_super_admin')}"
+            )
+            return
+        
+        results.add_pass(
+            "Auth - Super Admin Flag",
+            f"Super admin {SUPER_ADMIN_EMAIL} correctly returns is_super_admin=true"
+        )
+    
+    except Exception as e:
+        results.add_fail("Auth - Super Admin Flag", f"Exception: {str(e)}")
+
+def test_get_users_super_admin():
+    """Test GET /api/users with super admin authorization"""
+    print(f"\n{BLUE}Testing: GET /api/users (super admin){RESET}")
+    
+    try:
+        response = requests.get(
+            f"{BACKEND_URL}/users",
+            headers={"authorization": SUPER_ADMIN_EMAIL},
+            timeout=10
+        )
+        
+        if response.status_code != 200:
+            results.add_fail(
+                "Get Users - Super Admin",
+                f"Expected status 200, got {response.status_code}. Response: {response.text}"
+            )
+            return None
+        
+        data = response.json()
+        
+        if not isinstance(data, list):
+            results.add_fail(
+                "Get Users - Super Admin",
+                f"Expected list response, got {type(data)}"
+            )
+            return None
+        
+        # Check if super admins are in the list
+        super_admin_emails = [user.get("email") for user in data if user.get("email") in [SUPER_ADMIN_EMAIL, SUPER_ADMIN_EMAIL_2]]
+        
+        if len(super_admin_emails) < 2:
+            results.add_fail(
+                "Get Users - Super Admin",
+                f"Expected both super admins in list, found only: {super_admin_emails}"
+            )
+            return None
+        
+        results.add_pass(
+            "Get Users - Super Admin",
+            f"Retrieved {len(data)} user(s) including super admins"
+        )
+        return data
+    
+    except Exception as e:
+        results.add_fail("Get Users - Super Admin", f"Exception: {str(e)}")
+        return None
+
+def test_get_users_regular_user():
+    """Test GET /api/users with regular user - should fail with 403"""
+    print(f"\n{BLUE}Testing: GET /api/users (regular user - should fail){RESET}")
+    
+    try:
+        response = requests.get(
+            f"{BACKEND_URL}/users",
+            headers={"authorization": UNAUTHORIZED_EMAIL},
+            timeout=10
+        )
+        
+        if response.status_code == 200:
+            results.add_fail(
+                "Get Users - Regular User",
+                "Expected 403, but got 200. Regular users should not access user management!"
+            )
+            return
+        
+        if response.status_code != 403:
+            results.add_warning(
+                "Get Users - Regular User",
+                f"Expected 403, got {response.status_code}"
+            )
+            return
+        
+        results.add_pass(
+            "Get Users - Regular User",
+            f"Correctly rejected regular user with 403"
+        )
+    
+    except Exception as e:
+        results.add_fail("Get Users - Regular User", f"Exception: {str(e)}")
+
+def test_add_user():
+    """Test POST /api/users/add - add new user"""
+    print(f"\n{BLUE}Testing: POST /api/users/add (new user){RESET}")
+    
+    try:
+        # First, try to remove the test user if it exists (cleanup)
+        requests.delete(
+            f"{BACKEND_URL}/users/{TEST_USER_EMAIL}",
+            headers={"authorization": SUPER_ADMIN_EMAIL},
+            timeout=10
+        )
+        
+        # Now add the user
+        response = requests.post(
+            f"{BACKEND_URL}/users/add",
+            headers={"authorization": SUPER_ADMIN_EMAIL},
+            json={"email": TEST_USER_EMAIL},
+            timeout=10
+        )
+        
+        if response.status_code != 200:
+            results.add_fail(
+                "Add User - New User",
+                f"Expected status 200, got {response.status_code}. Response: {response.text}"
+            )
+            return None
+        
+        data = response.json()
+        
+        if not data.get("success"):
+            results.add_fail(
+                "Add User - New User",
+                f"Expected success=true, got {data}"
+            )
+            return None
+        
+        results.add_pass(
+            "Add User - New User",
+            f"Successfully added user {TEST_USER_EMAIL}"
+        )
+        return TEST_USER_EMAIL
+    
+    except Exception as e:
+        results.add_fail("Add User - New User", f"Exception: {str(e)}")
+        return None
+
+def test_add_duplicate_user():
+    """Test POST /api/users/add - add duplicate user (should fail)"""
+    print(f"\n{BLUE}Testing: POST /api/users/add (duplicate user - should fail){RESET}")
+    
+    try:
+        response = requests.post(
+            f"{BACKEND_URL}/users/add",
+            headers={"authorization": SUPER_ADMIN_EMAIL},
+            json={"email": TEST_USER_EMAIL},
+            timeout=10
+        )
+        
+        if response.status_code != 200:
+            results.add_fail(
+                "Add User - Duplicate",
+                f"Expected status 200, got {response.status_code}. Response: {response.text}"
+            )
+            return
+        
+        data = response.json()
+        
+        if data.get("success") != False:
+            results.add_fail(
+                "Add User - Duplicate",
+                f"Expected success=false for duplicate user, got {data}"
+            )
+            return
+        
+        results.add_pass(
+            "Add User - Duplicate",
+            f"Correctly rejected duplicate user {TEST_USER_EMAIL}"
+        )
+    
+    except Exception as e:
+        results.add_fail("Add User - Duplicate", f"Exception: {str(e)}")
+
+def test_add_super_admin():
+    """Test POST /api/users/add - add existing super admin (should fail)"""
+    print(f"\n{BLUE}Testing: POST /api/users/add (super admin - should fail){RESET}")
+    
+    try:
+        response = requests.post(
+            f"{BACKEND_URL}/users/add",
+            headers={"authorization": SUPER_ADMIN_EMAIL},
+            json={"email": SUPER_ADMIN_EMAIL_2},
+            timeout=10
+        )
+        
+        if response.status_code != 200:
+            results.add_fail(
+                "Add User - Super Admin",
+                f"Expected status 200, got {response.status_code}. Response: {response.text}"
+            )
+            return
+        
+        data = response.json()
+        
+        if data.get("success") != False:
+            results.add_fail(
+                "Add User - Super Admin",
+                f"Expected success=false for super admin, got {data}"
+            )
+            return
+        
+        results.add_pass(
+            "Add User - Super Admin",
+            f"Correctly rejected adding super admin {SUPER_ADMIN_EMAIL_2}"
+        )
+    
+    except Exception as e:
+        results.add_fail("Add User - Super Admin", f"Exception: {str(e)}")
+
+def test_auth_login_regular_user():
+    """Test authentication with regular authorized user - should return is_super_admin: false"""
+    print(f"\n{BLUE}Testing: POST /api/auth/login (regular user flag){RESET}")
+    
+    try:
+        response = requests.post(
+            f"{BACKEND_URL}/auth/login",
+            json={"email": TEST_USER_EMAIL},
+            timeout=10
+        )
+        
+        if response.status_code != 200:
+            results.add_fail(
+                "Auth - Regular User Flag",
+                f"Expected status 200, got {response.status_code}. Response: {response.text}"
+            )
+            return
+        
+        data = response.json()
+        
+        if not data.get("success"):
+            results.add_fail(
+                "Auth - Regular User Flag",
+                f"Expected success=true, got {data}"
+            )
+            return
+        
+        if data.get("is_super_admin") != False:
+            results.add_fail(
+                "Auth - Regular User Flag",
+                f"Expected is_super_admin=false for {TEST_USER_EMAIL}, got {data.get('is_super_admin')}"
+            )
+            return
+        
+        results.add_pass(
+            "Auth - Regular User Flag",
+            f"Regular user {TEST_USER_EMAIL} correctly returns is_super_admin=false"
+        )
+    
+    except Exception as e:
+        results.add_fail("Auth - Regular User Flag", f"Exception: {str(e)}")
+
+def test_regular_user_access():
+    """Test that regular users can access /api/locations and /api/persons"""
+    print(f"\n{BLUE}Testing: Regular user access to locations and persons{RESET}")
+    
+    try:
+        # Test locations access
+        response = requests.get(
+            f"{BACKEND_URL}/locations",
+            headers={"authorization": TEST_USER_EMAIL},
+            timeout=10
+        )
+        
+        if response.status_code != 200:
+            results.add_fail(
+                "Regular User - Locations Access",
+                f"Expected status 200, got {response.status_code}. Response: {response.text}"
+            )
+            return
+        
+        # Test persons access
+        response = requests.get(
+            f"{BACKEND_URL}/persons/{TEST_LOCATION}",
+            headers={"authorization": TEST_USER_EMAIL},
+            timeout=30
+        )
+        
+        if response.status_code != 200:
+            results.add_fail(
+                "Regular User - Persons Access",
+                f"Expected status 200, got {response.status_code}. Response: {response.text}"
+            )
+            return
+        
+        results.add_pass(
+            "Regular User - Access",
+            f"Regular user {TEST_USER_EMAIL} can access locations and persons"
+        )
+    
+    except Exception as e:
+        results.add_fail("Regular User - Access", f"Exception: {str(e)}")
+
+def test_remove_super_admin():
+    """Test DELETE /api/users/{user_email} - remove super admin (should fail)"""
+    print(f"\n{BLUE}Testing: DELETE /api/users/{SUPER_ADMIN_EMAIL_2} (should fail){RESET}")
+    
+    try:
+        response = requests.delete(
+            f"{BACKEND_URL}/users/{SUPER_ADMIN_EMAIL_2}",
+            headers={"authorization": SUPER_ADMIN_EMAIL},
+            timeout=10
+        )
+        
+        if response.status_code != 200:
+            results.add_fail(
+                "Remove User - Super Admin",
+                f"Expected status 200, got {response.status_code}. Response: {response.text}"
+            )
+            return
+        
+        data = response.json()
+        
+        if data.get("success") != False:
+            results.add_fail(
+                "Remove User - Super Admin",
+                f"Expected success=false for removing super admin, got {data}"
+            )
+            return
+        
+        results.add_pass(
+            "Remove User - Super Admin",
+            f"Correctly rejected removing super admin {SUPER_ADMIN_EMAIL_2}"
+        )
+    
+    except Exception as e:
+        results.add_fail("Remove User - Super Admin", f"Exception: {str(e)}")
+
+def test_remove_nonexistent_user():
+    """Test DELETE /api/users/{user_email} - remove non-existent user (should fail)"""
+    print(f"\n{BLUE}Testing: DELETE /api/users/nonexistent@test.com (should fail){RESET}")
+    
+    try:
+        response = requests.delete(
+            f"{BACKEND_URL}/users/nonexistent@test.com",
+            headers={"authorization": SUPER_ADMIN_EMAIL},
+            timeout=10
+        )
+        
+        if response.status_code != 200:
+            results.add_fail(
+                "Remove User - Non-existent",
+                f"Expected status 200, got {response.status_code}. Response: {response.text}"
+            )
+            return
+        
+        data = response.json()
+        
+        if data.get("success") != False:
+            results.add_fail(
+                "Remove User - Non-existent",
+                f"Expected success=false for non-existent user, got {data}"
+            )
+            return
+        
+        results.add_pass(
+            "Remove User - Non-existent",
+            f"Correctly rejected removing non-existent user"
+        )
+    
+    except Exception as e:
+        results.add_fail("Remove User - Non-existent", f"Exception: {str(e)}")
+
+def test_remove_user():
+    """Test DELETE /api/users/{user_email} - remove regular user"""
+    print(f"\n{BLUE}Testing: DELETE /api/users/{TEST_USER_EMAIL}{RESET}")
+    
+    try:
+        response = requests.delete(
+            f"{BACKEND_URL}/users/{TEST_USER_EMAIL}",
+            headers={"authorization": SUPER_ADMIN_EMAIL},
+            timeout=10
+        )
+        
+        if response.status_code != 200:
+            results.add_fail(
+                "Remove User - Regular User",
+                f"Expected status 200, got {response.status_code}. Response: {response.text}"
+            )
+            return
+        
+        data = response.json()
+        
+        if not data.get("success"):
+            results.add_fail(
+                "Remove User - Regular User",
+                f"Expected success=true, got {data}"
+            )
+            return
+        
+        # Verify user is removed by trying to login
+        verify_response = requests.post(
+            f"{BACKEND_URL}/auth/login",
+            json={"email": TEST_USER_EMAIL},
+            timeout=10
+        )
+        
+        if verify_response.status_code == 200:
+            verify_data = verify_response.json()
+            if verify_data.get("success") == False:
+                results.add_pass(
+                    "Remove User - Regular User",
+                    f"Successfully removed user {TEST_USER_EMAIL} and verified removal"
+                )
+            else:
+                results.add_fail(
+                    "Remove User - Regular User",
+                    f"User removed but still can login: {verify_data}"
+                )
+        else:
+            results.add_warning(
+                "Remove User - Regular User",
+                f"User removed but verification failed with status {verify_response.status_code}"
+            )
+    
+    except Exception as e:
+        results.add_fail("Remove User - Regular User", f"Exception: {str(e)}")
+
 def main():
     print(f"{BLUE}{'='*80}{RESET}")
     print(f"{BLUE}Mitzva Tank Backend API Testing{RESET}")
     print(f"{BLUE}{'='*80}{RESET}")
     print(f"Backend URL: {BACKEND_URL}")
     print(f"Test Location: {TEST_LOCATION}")
-    print(f"Authorized Email: {AUTHORIZED_EMAIL}")
+    print(f"Super Admin Email: {SUPER_ADMIN_EMAIL}")
+    
+    # ========================================================================
+    # PART 1: USER MANAGEMENT TESTS
+    # ========================================================================
+    print(f"\n{BLUE}{'='*80}{RESET}")
+    print(f"{BLUE}PART 1: USER MANAGEMENT TESTS{RESET}")
+    print(f"{BLUE}{'='*80}{RESET}")
+    
+    # Test 1: Super admin login with is_super_admin flag
+    test_auth_login_super_admin()
+    
+    # Test 2: Get users list (super admin only)
+    test_get_users_super_admin()
+    
+    # Test 3: Get users list with regular user (should fail)
+    test_get_users_regular_user()
+    
+    # Test 4: Add new user
+    added_user = test_add_user()
+    
+    # Test 5: Add duplicate user (should fail)
+    if added_user:
+        test_add_duplicate_user()
+    
+    # Test 6: Add super admin (should fail)
+    test_add_super_admin()
+    
+    # Test 7: Regular user login with is_super_admin flag
+    if added_user:
+        test_auth_login_regular_user()
+    
+    # Test 8: Regular user can access locations and persons
+    if added_user:
+        test_regular_user_access()
+    
+    # Test 9: Remove super admin (should fail)
+    test_remove_super_admin()
+    
+    # Test 10: Remove non-existent user (should fail)
+    test_remove_nonexistent_user()
+    
+    # Test 11: Remove regular user
+    if added_user:
+        test_remove_user()
+    
+    # ========================================================================
+    # PART 2: EXISTING FUNCTIONALITY TESTS
+    # ========================================================================
+    print(f"\n{BLUE}{'='*80}{RESET}")
+    print(f"{BLUE}PART 2: EXISTING FUNCTIONALITY TESTS{RESET}")
+    print(f"{BLUE}{'='*80}{RESET}")
     
     # Test 1: Authentication with authorized email
     email = test_auth_authorized()
