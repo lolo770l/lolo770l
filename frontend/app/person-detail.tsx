@@ -1,0 +1,448 @@
+import React, { useState } from 'react';
+import {
+  View,
+  Text,
+  TouchableOpacity,
+  StyleSheet,
+  ScrollView,
+  TextInput,
+  Alert,
+  ActivityIndicator,
+  KeyboardAvoidingView,
+  Platform,
+  Linking
+} from 'react-native';
+import { useRouter, useLocalSearchParams } from 'expo-router';
+import { Ionicons } from '@expo/vector-icons';
+import { storage } from '@/src/utils/storage';
+
+const EXPO_PUBLIC_BACKEND_URL = process.env.EXPO_PUBLIC_BACKEND_URL;
+
+interface Person {
+  row_index: number;
+  nombre: string;
+  whatsapp: string;
+  otros_contacto: string;
+  direccion: string;
+  mail: string;
+  referencia: string;
+  observaciones: string;
+  tipo_entrega: string;
+  antes_contacto: boolean | null;
+  antes_notas: string | null;
+  despues_encontrado: boolean | null;
+  despues_entregado: boolean | null;
+  despues_que_hizo: string | null;
+}
+
+export default function PersonDetailScreen() {
+  const { location, personData } = useLocalSearchParams<{ location: string; personData: string }>();
+  const person: Person = JSON.parse(personData);
+  const router = useRouter();
+
+  // Before visit state
+  const [antesContacto, setAntesContacto] = useState<boolean>(person.antes_contacto ?? false);
+  const [antesNotas, setAntesNotas] = useState(person.antes_notas || '');
+  const [savingBefore, setSavingBefore] = useState(false);
+
+  // After visit state
+  const [despuesEncontrado, setDespuesEncontrado] = useState<boolean>(person.despues_encontrado ?? false);
+  const [despuesEntregado, setDespuesEntregado] = useState<boolean>(person.despues_entregado ?? false);
+  const [despuesQueHizo, setDespuesQueHizo] = useState(person.despues_que_hizo || '');
+  const [savingAfter, setSavingAfter] = useState(false);
+
+  const handleSaveBeforeVisit = async () => {
+    setSavingBefore(true);
+    try {
+      const email = await storage.getItem('user_email', '');
+      
+      const response = await fetch(
+        `${EXPO_PUBLIC_BACKEND_URL}/api/persons/${encodeURIComponent(location)}/before-visit`,
+        {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            'authorization': email,
+          },
+          body: JSON.stringify({
+            row_index: person.row_index,
+            contacto: antesContacto,
+            notas: antesNotas,
+          }),
+        }
+      );
+
+      const data = await response.json();
+
+      if (response.ok && data.success) {
+        Alert.alert('Éxito', 'Datos guardados correctamente');
+      } else {
+        throw new Error(data.detail || 'Error al guardar');
+      }
+    } catch (error) {
+      console.error('Error saving before visit:', error);
+      Alert.alert('Error', 'No se pudieron guardar los datos');
+    } finally {
+      setSavingBefore(false);
+    }
+  };
+
+  const handleSaveAfterVisit = async () => {
+    setSavingAfter(true);
+    try {
+      const email = await storage.getItem('user_email', '');
+      
+      const response = await fetch(
+        `${EXPO_PUBLIC_BACKEND_URL}/api/persons/${encodeURIComponent(location)}/after-visit`,
+        {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            'authorization': email,
+          },
+          body: JSON.stringify({
+            row_index: person.row_index,
+            encontrado: despuesEncontrado,
+            entregado: despuesEntregado,
+            que_hizo: despuesQueHizo,
+          }),
+        }
+      );
+
+      const data = await response.json();
+
+      if (response.ok && data.success) {
+        Alert.alert('Éxito', 'Datos guardados correctamente', [
+          {
+            text: 'OK',
+            onPress: () => router.back(),
+          },
+        ]);
+      } else {
+        throw new Error(data.detail || 'Error al guardar');
+      }
+    } catch (error) {
+      console.error('Error saving after visit:', error);
+      Alert.alert('Error', 'No se pudieron guardar los datos');
+    } finally {
+      setSavingAfter(false);
+    }
+  };
+
+  const openWhatsApp = () => {
+    if (person.whatsapp) {
+      const phone = person.whatsapp.replace(/[^0-9]/g, '');
+      Linking.openURL(`whatsapp://send?phone=${phone}`);
+    }
+  };
+
+  const openMaps = () => {
+    if (person.direccion) {
+      const url = Platform.select({
+        ios: `maps://app?q=${encodeURIComponent(person.direccion)}`,
+        android: `geo:0,0?q=${encodeURIComponent(person.direccion)}`,
+      });
+      Linking.openURL(url!);
+    }
+  };
+
+  return (
+    <KeyboardAvoidingView
+      behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
+      style={styles.container}
+    >
+      <View style={styles.header}>
+        <TouchableOpacity onPress={() => router.back()} style={styles.backButton}>
+          <Ionicons name="arrow-back" size={24} color="#2C3E50" />
+        </TouchableOpacity>
+        <Text style={styles.title} numberOfLines={1}>
+          {person.nombre}
+        </Text>
+      </View>
+
+      <ScrollView style={styles.scrollView} contentContainerStyle={styles.scrollContent}>
+        {/* Basic Info Section */}
+        <View style={styles.section}>
+          <Text style={styles.sectionTitle}>Información Personal</Text>
+          
+          <View style={styles.infoRow}>
+            <Ionicons name="person" size={20} color="#4A90E2" />
+            <Text style={styles.infoLabel}>Nombre:</Text>
+            <Text style={styles.infoValue}>{person.nombre}</Text>
+          </View>
+
+          {person.whatsapp && (
+            <TouchableOpacity style={styles.infoRow} onPress={openWhatsApp}>
+              <Ionicons name="logo-whatsapp" size={20} color="#25D366" />
+              <Text style={styles.infoLabel}>WhatsApp:</Text>
+              <Text style={[styles.infoValue, styles.linkText]}>{person.whatsapp}</Text>
+            </TouchableOpacity>
+          )}
+
+          {person.otros_contacto && (
+            <View style={styles.infoRow}>
+              <Ionicons name="call" size={20} color="#4A90E2" />
+              <Text style={styles.infoLabel}>Otros:</Text>
+              <Text style={styles.infoValue}>{person.otros_contacto}</Text>
+            </View>
+          )}
+
+          {person.direccion && (
+            <TouchableOpacity style={styles.infoRow} onPress={openMaps}>
+              <Ionicons name="location" size={20} color="#E74C3C" />
+              <Text style={styles.infoLabel}>Dirección:</Text>
+              <Text style={[styles.infoValue, styles.linkText]}>{person.direccion}</Text>
+            </TouchableOpacity>
+          )}
+
+          {person.mail && (
+            <View style={styles.infoRow}>
+              <Ionicons name="mail" size={20} color="#4A90E2" />
+              <Text style={styles.infoLabel}>Email:</Text>
+              <Text style={styles.infoValue}>{person.mail}</Text>
+            </View>
+          )}
+
+          {person.referencia && (
+            <View style={styles.infoRow}>
+              <Ionicons name="bookmark" size={20} color="#4A90E2" />
+              <Text style={styles.infoLabel}>Referencia:</Text>
+              <Text style={styles.infoValue}>{person.referencia}</Text>
+            </View>
+          )}
+
+          {person.observaciones && (
+            <View style={styles.infoRow}>
+              <Ionicons name="document-text" size={20} color="#4A90E2" />
+              <Text style={styles.infoLabel}>Observaciones:</Text>
+              <Text style={styles.infoValue}>{person.observaciones}</Text>
+            </View>
+          )}
+
+          <View style={styles.infoRow}>
+            <Ionicons name="cube" size={20} color="#4A90E2" />
+            <Text style={styles.infoLabel}>Tipo:</Text>
+            <Text style={styles.infoValue}>{person.tipo_entrega}</Text>
+          </View>
+        </View>
+
+        {/* Before Visit Section */}
+        <View style={styles.section}>
+          <Text style={styles.sectionTitle}>Antes de Ir</Text>
+          
+          <TouchableOpacity
+            style={styles.checkboxRow}
+            onPress={() => setAntesContacto(!antesContacto)}
+          >
+            <Ionicons
+              name={antesContacto ? 'checkbox' : 'square-outline'}
+              size={24}
+              color={antesContacto ? '#27AE60' : '#BDC3C7'}
+            />
+            <Text style={styles.checkboxLabel}>¿Se pudo contactar?</Text>
+          </TouchableOpacity>
+
+          <Text style={styles.inputLabel}>Notas de contacto:</Text>
+          <TextInput
+            style={styles.textArea}
+            placeholder="Anota cualquier detalle del contacto..."
+            placeholderTextColor="#95A5A6"
+            value={antesNotas}
+            onChangeText={setAntesNotas}
+            multiline
+            numberOfLines={4}
+            textAlignVertical="top"
+          />
+
+          <TouchableOpacity
+            style={[styles.saveButton, savingBefore && styles.buttonDisabled]}
+            onPress={handleSaveBeforeVisit}
+            disabled={savingBefore}
+          >
+            {savingBefore ? (
+              <ActivityIndicator color="#fff" />
+            ) : (
+              <>
+                <Ionicons name="save" size={20} color="#fff" />
+                <Text style={styles.saveButtonText}>Guardar Contacto</Text>
+              </>
+            )}
+          </TouchableOpacity>
+        </View>
+
+        {/* After Visit Section */}
+        <View style={styles.section}>
+          <Text style={styles.sectionTitle}>Después de Ir</Text>
+          
+          <TouchableOpacity
+            style={styles.checkboxRow}
+            onPress={() => setDespuesEncontrado(!despuesEncontrado)}
+          >
+            <Ionicons
+              name={despuesEncontrado ? 'checkbox' : 'square-outline'}
+              size={24}
+              color={despuesEncontrado ? '#27AE60' : '#BDC3C7'}
+            />
+            <Text style={styles.checkboxLabel}>¿Se encontró a la persona?</Text>
+          </TouchableOpacity>
+
+          <TouchableOpacity
+            style={styles.checkboxRow}
+            onPress={() => setDespuesEntregado(!despuesEntregado)}
+          >
+            <Ionicons
+              name={despuesEntregado ? 'checkbox' : 'square-outline'}
+              size={24}
+              color={despuesEntregado ? '#27AE60' : '#BDC3C7'}
+            />
+            <Text style={styles.checkboxLabel}>¿Se entregó?</Text>
+          </TouchableOpacity>
+
+          <Text style={styles.inputLabel}>¿Qué se hizo?</Text>
+          <TextInput
+            style={styles.textArea}
+            placeholder="Describe qué se hizo en la visita..."
+            placeholderTextColor="#95A5A6"
+            value={despuesQueHizo}
+            onChangeText={setDespuesQueHizo}
+            multiline
+            numberOfLines={4}
+            textAlignVertical="top"
+          />
+
+          <TouchableOpacity
+            style={[styles.saveButton, styles.saveButtonSuccess, savingAfter && styles.buttonDisabled]}
+            onPress={handleSaveAfterVisit}
+            disabled={savingAfter}
+          >
+            {savingAfter ? (
+              <ActivityIndicator color="#fff" />
+            ) : (
+              <>
+                <Ionicons name="checkmark-circle" size={20} color="#fff" />
+                <Text style={styles.saveButtonText}>Guardar Visita</Text>
+              </>
+            )}
+          </TouchableOpacity>
+        </View>
+      </ScrollView>
+    </KeyboardAvoidingView>
+  );
+}
+
+const styles = StyleSheet.create({
+  container: {
+    flex: 1,
+    backgroundColor: '#F5F7FA',
+  },
+  header: {
+    backgroundColor: '#fff',
+    padding: 16,
+    paddingTop: 60,
+    flexDirection: 'row',
+    alignItems: 'center',
+    borderBottomWidth: 1,
+    borderBottomColor: '#E1E8ED',
+  },
+  backButton: {
+    padding: 8,
+    marginRight: 8,
+  },
+  title: {
+    flex: 1,
+    fontSize: 20,
+    fontWeight: 'bold',
+    color: '#2C3E50',
+  },
+  scrollView: {
+    flex: 1,
+  },
+  scrollContent: {
+    padding: 16,
+  },
+  section: {
+    backgroundColor: '#fff',
+    borderRadius: 12,
+    padding: 16,
+    marginBottom: 16,
+    shadowColor: '#000',
+    shadowOffset: { width: 0, height: 2 },
+    shadowOpacity: 0.1,
+    shadowRadius: 4,
+    elevation: 3,
+  },
+  sectionTitle: {
+    fontSize: 18,
+    fontWeight: 'bold',
+    color: '#2C3E50',
+    marginBottom: 16,
+  },
+  infoRow: {
+    flexDirection: 'row',
+    alignItems: 'flex-start',
+    marginBottom: 12,
+  },
+  infoLabel: {
+    fontSize: 14,
+    fontWeight: '600',
+    color: '#7F8C8D',
+    marginLeft: 8,
+    minWidth: 100,
+  },
+  infoValue: {
+    flex: 1,
+    fontSize: 14,
+    color: '#2C3E50',
+  },
+  linkText: {
+    color: '#4A90E2',
+    textDecorationLine: 'underline',
+  },
+  checkboxRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    marginBottom: 16,
+  },
+  checkboxLabel: {
+    fontSize: 16,
+    color: '#2C3E50',
+    marginLeft: 12,
+  },
+  inputLabel: {
+    fontSize: 14,
+    fontWeight: '600',
+    color: '#2C3E50',
+    marginBottom: 8,
+  },
+  textArea: {
+    backgroundColor: '#F8F9FA',
+    borderRadius: 8,
+    padding: 12,
+    fontSize: 14,
+    color: '#2C3E50',
+    borderWidth: 1,
+    borderColor: '#E1E8ED',
+    marginBottom: 16,
+    minHeight: 100,
+  },
+  saveButton: {
+    backgroundColor: '#4A90E2',
+    borderRadius: 8,
+    padding: 14,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  saveButtonSuccess: {
+    backgroundColor: '#27AE60',
+  },
+  buttonDisabled: {
+    opacity: 0.6,
+  },
+  saveButtonText: {
+    color: '#fff',
+    fontSize: 16,
+    fontWeight: '600',
+    marginLeft: 8,
+  },
+});

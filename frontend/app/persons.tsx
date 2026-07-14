@@ -1,0 +1,320 @@
+import React, { useState, useEffect } from 'react';
+import {
+  View,
+  Text,
+  TouchableOpacity,
+  StyleSheet,
+  FlatList,
+  ActivityIndicator,
+  Alert,
+  TextInput,
+  RefreshControl
+} from 'react-native';
+import { useRouter, useLocalSearchParams } from 'expo-router';
+import { Ionicons } from '@expo/vector-icons';
+import { storage } from '@/src/utils/storage';
+
+const EXPO_PUBLIC_BACKEND_URL = process.env.EXPO_PUBLIC_BACKEND_URL;
+
+interface Person {
+  row_index: number;
+  nombre: string;
+  whatsapp: string;
+  otros_contacto: string;
+  direccion: string;
+  mail: string;
+  referencia: string;
+  observaciones: string;
+  tipo_entrega: string;
+  antes_contacto: boolean | null;
+  antes_notas: string | null;
+  despues_encontrado: boolean | null;
+  despues_entregado: boolean | null;
+  despues_que_hizo: string | null;
+}
+
+export default function PersonsScreen() {
+  const { location } = useLocalSearchParams<{ location: string }>();
+  const [persons, setPersons] = useState<Person[]>([]);
+  const [filteredPersons, setFilteredPersons] = useState<Person[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [refreshing, setRefreshing] = useState(false);
+  const [searchQuery, setSearchQuery] = useState('');
+  const [userEmail, setUserEmail] = useState('');
+  const router = useRouter();
+
+  useEffect(() => {
+    loadPersons();
+  }, []);
+
+  useEffect(() => {
+    filterPersons();
+  }, [searchQuery, persons]);
+
+  const loadPersons = async (isRefresh = false) => {
+    try {
+      if (isRefresh) {
+        setRefreshing(true);
+      }
+
+      const email = await storage.getItem('user_email', '');
+      if (!email) {
+        router.replace('/');
+        return;
+      }
+      setUserEmail(email);
+
+      const response = await fetch(
+        `${EXPO_PUBLIC_BACKEND_URL}/api/persons/${encodeURIComponent(location)}`,
+        {
+          headers: {
+            'authorization': email,
+          },
+        }
+      );
+
+      if (!response.ok) {
+        throw new Error('Error al cargar personas');
+      }
+
+      const data = await response.json();
+      setPersons(data);
+    } catch (error) {
+      console.error('Error loading persons:', error);
+      Alert.alert('Error', 'No se pudieron cargar los datos');
+    } finally {
+      setLoading(false);
+      setRefreshing(false);
+    }
+  };
+
+  const filterPersons = () => {
+    if (!searchQuery.trim()) {
+      setFilteredPersons(persons);
+      return;
+    }
+
+    const query = searchQuery.toLowerCase();
+    const filtered = persons.filter(
+      (person) =>
+        person.nombre.toLowerCase().includes(query) ||
+        person.direccion.toLowerCase().includes(query) ||
+        person.whatsapp.includes(query)
+    );
+    setFilteredPersons(filtered);
+  };
+
+  const handlePersonPress = (person: Person) => {
+    router.push({
+      pathname: '/person-detail',
+      params: {
+        location,
+        personData: JSON.stringify(person),
+      },
+    });
+  };
+
+  const getStatusIcon = (person: Person) => {
+    if (person.despues_entregado) {
+      return { name: 'checkmark-circle' as const, color: '#27AE60' };
+    }
+    if (person.antes_contacto) {
+      return { name: 'call' as const, color: '#F39C12' };
+    }
+    return { name: 'ellipse-outline' as const, color: '#BDC3C7' };
+  };
+
+  if (loading) {
+    return (
+      <View style={styles.loadingContainer}>
+        <ActivityIndicator size="large" color="#4A90E2" />
+        <Text style={styles.loadingText}>Cargando personas...</Text>
+      </View>
+    );
+  }
+
+  return (
+    <View style={styles.container}>
+      <View style={styles.header}>
+        <TouchableOpacity
+          onPress={() => router.back()}
+          style={styles.backButton}
+        >
+          <Ionicons name="arrow-back" size={24} color="#2C3E50" />
+        </TouchableOpacity>
+        <View style={styles.headerTextContainer}>
+          <Text style={styles.title}>{location}</Text>
+          <Text style={styles.subtitle}>{persons.length} personas</Text>
+        </View>
+      </View>
+
+      <View style={styles.searchContainer}>
+        <Ionicons name="search" size={20} color="#7F8C8D" style={styles.searchIcon} />
+        <TextInput
+          style={styles.searchInput}
+          placeholder="Buscar por nombre, dirección..."
+          placeholderTextColor="#95A5A6"
+          value={searchQuery}
+          onChangeText={setSearchQuery}
+        />
+        {searchQuery.length > 0 && (
+          <TouchableOpacity onPress={() => setSearchQuery('')}>
+            <Ionicons name="close-circle" size={20} color="#7F8C8D" />
+          </TouchableOpacity>
+        )}
+      </View>
+
+      <FlatList
+        data={filteredPersons}
+        keyExtractor={(item) => item.row_index.toString()}
+        contentContainerStyle={styles.listContent}
+        refreshControl={
+          <RefreshControl
+            refreshing={refreshing}
+            onRefresh={() => loadPersons(true)}
+            colors={['#4A90E2']}
+          />
+        }
+        renderItem={({ item }) => {
+          const status = getStatusIcon(item);
+          return (
+            <TouchableOpacity
+              style={styles.personCard}
+              onPress={() => handlePersonPress(item)}
+            >
+              <Ionicons name={status.name} size={24} color={status.color} />
+              <View style={styles.personInfo}>
+                <Text style={styles.personName}>{item.nombre}</Text>
+                <Text style={styles.personAddress} numberOfLines={1}>
+                  {item.direccion}
+                </Text>
+                <Text style={styles.personType}>{item.tipo_entrega}</Text>
+              </View>
+              <Ionicons name="chevron-forward" size={24} color="#BDC3C7" />
+            </TouchableOpacity>
+          );
+        }}
+        ListEmptyComponent={
+          <View style={styles.emptyContainer}>
+            <Ionicons name="people-outline" size={64} color="#BDC3C7" />
+            <Text style={styles.emptyText}>
+              {searchQuery ? 'No se encontraron resultados' : 'No hay personas registradas'}
+            </Text>
+          </View>
+        }
+      />
+    </View>
+  );
+}
+
+const styles = StyleSheet.create({
+  container: {
+    flex: 1,
+    backgroundColor: '#F5F7FA',
+  },
+  loadingContainer: {
+    flex: 1,
+    justifyContent: 'center',
+    alignItems: 'center',
+    backgroundColor: '#F5F7FA',
+  },
+  loadingText: {
+    marginTop: 16,
+    fontSize: 16,
+    color: '#7F8C8D',
+  },
+  header: {
+    backgroundColor: '#fff',
+    padding: 16,
+    paddingTop: 60,
+    flexDirection: 'row',
+    alignItems: 'center',
+    borderBottomWidth: 1,
+    borderBottomColor: '#E1E8ED',
+  },
+  backButton: {
+    padding: 8,
+    marginRight: 8,
+  },
+  headerTextContainer: {
+    flex: 1,
+  },
+  title: {
+    fontSize: 24,
+    fontWeight: 'bold',
+    color: '#2C3E50',
+  },
+  subtitle: {
+    fontSize: 14,
+    color: '#7F8C8D',
+    marginTop: 2,
+  },
+  searchContainer: {
+    backgroundColor: '#fff',
+    margin: 16,
+    padding: 12,
+    borderRadius: 12,
+    flexDirection: 'row',
+    alignItems: 'center',
+    shadowColor: '#000',
+    shadowOffset: { width: 0, height: 1 },
+    shadowOpacity: 0.1,
+    shadowRadius: 2,
+    elevation: 2,
+  },
+  searchIcon: {
+    marginRight: 8,
+  },
+  searchInput: {
+    flex: 1,
+    fontSize: 16,
+    color: '#2C3E50',
+  },
+  listContent: {
+    padding: 16,
+    paddingTop: 0,
+  },
+  personCard: {
+    backgroundColor: '#fff',
+    borderRadius: 12,
+    padding: 16,
+    marginBottom: 12,
+    flexDirection: 'row',
+    alignItems: 'center',
+    shadowColor: '#000',
+    shadowOffset: { width: 0, height: 2 },
+    shadowOpacity: 0.1,
+    shadowRadius: 4,
+    elevation: 3,
+  },
+  personInfo: {
+    flex: 1,
+    marginLeft: 12,
+  },
+  personName: {
+    fontSize: 18,
+    fontWeight: '600',
+    color: '#2C3E50',
+    marginBottom: 4,
+  },
+  personAddress: {
+    fontSize: 14,
+    color: '#7F8C8D',
+    marginBottom: 4,
+  },
+  personType: {
+    fontSize: 12,
+    color: '#4A90E2',
+    fontWeight: '500',
+  },
+  emptyContainer: {
+    alignItems: 'center',
+    justifyContent: 'center',
+    paddingVertical: 48,
+  },
+  emptyText: {
+    fontSize: 16,
+    color: '#95A5A6',
+    marginTop: 16,
+  },
+});
