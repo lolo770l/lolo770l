@@ -76,6 +76,7 @@ class PersonData(BaseModel):
     whatsapp: str
     otros_contacto: str
     direccion: str
+    direccion_secundaria: Optional[str] = None
     mail: str
     referencia: str
     observaciones: str
@@ -96,6 +97,10 @@ class UpdateAfterVisit(BaseModel):
     que_hizo: List[str]  # Items list
     que_hizo_texto: str  # Free text
     observaciones: str
+
+class UpdateTipoEntrega(BaseModel):
+    row_index: int
+    tipo_entrega: str
 
 class AddPersonRequest(BaseModel):
     nombre: str
@@ -352,6 +357,8 @@ async def get_persons(location_name: str, email: str = Header(None, alias="autho
                 base_cols['otros'] = i
             elif 'direccion primaria' in header_lower or (header_lower == 'direccion primaria'):
                 base_cols['direccion'] = i
+            elif 'direccion secundaria' in header_lower or (header_lower == 'direccion secundaria'):
+                base_cols['direccion_secundaria'] = i
             elif header_lower == 'email' or 'mail' in header_lower:
                 base_cols['mail'] = i
             elif header_lower == 'referencia':
@@ -417,6 +424,7 @@ async def get_persons(location_name: str, email: str = Header(None, alias="autho
                 whatsapp=row[base_cols['whatsapp']],
                 otros_contacto=row[base_cols['otros']],
                 direccion=row[base_cols['direccion']],
+                direccion_secundaria=row[base_cols['direccion_secundaria']] if 'direccion_secundaria' in base_cols and len(row) > base_cols['direccion_secundaria'] else None,
                 mail=row[base_cols['mail']],
                 referencia=row[base_cols['referencia']],
                 observaciones=row[base_cols['observaciones']],
@@ -540,6 +548,50 @@ async def add_person(
     
     except Exception as e:
         logger.error(f"Error adding person: {str(e)}")
+        raise HTTPException(status_code=500, detail=str(e))
+
+@api_router.post("/persons/{location_name}/update-tipo")
+async def update_tipo_entrega(
+    location_name: str,
+    update: UpdateTipoEntrega,
+    email: str = Header(None, alias="authorization")
+):
+    """Update the delivery type (Tank/Caminando/Pendiente) for a person"""
+    await verify_email(email)
+    
+    if location_name not in LOCATIONS:
+        raise HTTPException(status_code=404, detail="Location not found")
+    
+    # Validate tipo_entrega value
+    valid_tipos = ['Tank', 'Caminando', 'Pendiente']
+    if update.tipo_entrega not in valid_tipos:
+        raise HTTPException(status_code=400, detail=f"Tipo de entrega inválido. Debe ser: {', '.join(valid_tipos)}")
+    
+    try:
+        def update_sheet():
+            sheet = gc.open_by_key(LOCATIONS[location_name]).sheet1
+            
+            # Get headers to find tipo_entrega column
+            headers = safe_sheet_operation(sheet.row_values, 1)
+            tipo_col_index = None
+            
+            for i, header in enumerate(headers, start=1):
+                header_lower = str(header).lower().strip()
+                if 'tipo' in header_lower and 'visita' in header_lower:
+                    tipo_col_index = i
+                    break
+            
+            if not tipo_col_index:
+                raise ValueError("Column for tipo de visita not found")
+            
+            # Update the cell
+            safe_sheet_operation(sheet.update_cell, update.row_index, tipo_col_index, update.tipo_entrega)
+        
+        await asyncio.to_thread(update_sheet)
+        return {"success": True, "message": f"Tipo de entrega actualizado a {update.tipo_entrega}"}
+    
+    except Exception as e:
+        logger.error(f"Error updating tipo entrega: {str(e)}")
         raise HTTPException(status_code=500, detail=str(e))
 
 @api_router.get("/locations/{location_name}/stats")

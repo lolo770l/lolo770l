@@ -25,6 +25,7 @@ interface Person {
   whatsapp: string;
   otros_contacto: string;
   direccion: string;
+  direccion_secundaria: string | null;
   mail: string;
   referencia: string;
   observaciones: string;
@@ -59,6 +60,11 @@ export default function PersonDetailScreen() {
   const [despuesObservaciones, setDespuesObservaciones] = useState('');
   const [savingAfter, setSavingAfter] = useState(false);
   const [autoSaving, setAutoSaving] = useState(false);
+
+  // Tipo de entrega state
+  const [tipoEntrega, setTipoEntrega] = useState(person.tipo_entrega || 'Pendiente');
+  const [savingTipo, setSavingTipo] = useState(false);
+  const tipoOptions = ['Tank', 'Caminando', 'Pendiente'];
 
   const queHizoOptions = ['tfilin', 'vela', 'mezuza', 'ois', 'kit', 'dvar tora'];
 
@@ -276,6 +282,69 @@ export default function PersonDetailScreen() {
     }
   };
 
+  const handleChangeTipoEntrega = async (newTipo: string) => {
+    if (newTipo === tipoEntrega) return;
+    
+    setSavingTipo(true);
+    try {
+      const email = await storage.getItem('user_email', '');
+      
+      const response = await fetch(
+        `${EXPO_PUBLIC_BACKEND_URL}/api/persons/${encodeURIComponent(location)}/update-tipo`,
+        {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            'authorization': email,
+          },
+          body: JSON.stringify({
+            row_index: person.row_index,
+            tipo_entrega: newTipo,
+          }),
+        }
+      );
+
+      const data = await response.json();
+
+      if (response.ok && data.success) {
+        setTipoEntrega(newTipo);
+      } else {
+        throw new Error(data.detail || 'Error al actualizar');
+      }
+    } catch (error) {
+      console.error('Error updating tipo entrega:', error);
+      Alert.alert('Error', 'No se pudo actualizar el tipo de entrega');
+    } finally {
+      setSavingTipo(false);
+    }
+  };
+
+  const getTipoIcon = (tipo: string) => {
+    switch (tipo) {
+      case 'Tank':
+        return 'car';
+      case 'Caminando':
+        return 'walk';
+      case 'Pendiente':
+        return 'time';
+      default:
+        return 'help-circle';
+    }
+  };
+
+  const getTipoColor = (tipo: string) => {
+    switch (tipo) {
+      case 'Tank':
+        return '#4A90E2';
+      case 'Caminando':
+        return '#27AE60';
+      case 'Pendiente':
+        return '#F39C12';
+      default:
+        return '#7F8C8D';
+    }
+  };
+
   return (
     <KeyboardAvoidingView
       behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
@@ -327,6 +396,16 @@ export default function PersonDetailScreen() {
             </TouchableOpacity>
           )}
 
+          {person.direccion_secundaria && person.direccion_secundaria.trim() && (
+            <View style={styles.infoRow}>
+              <Ionicons name="location-outline" size={20} color="#E74C3C" />
+              <Text style={styles.infoLabel}>Dir. Secundaria:</Text>
+              <Text style={styles.infoValue}>
+                {person.direccion_secundaria}
+              </Text>
+            </View>
+          )}
+
           {person.mail && (
             <View style={styles.infoRow}>
               <Ionicons name="mail" size={20} color="#4A90E2" />
@@ -351,10 +430,42 @@ export default function PersonDetailScreen() {
             </View>
           )}
 
-          <View style={styles.infoRow}>
-            <Ionicons name="cube" size={20} color="#4A90E2" />
-            <Text style={styles.infoLabel}>Tipo:</Text>
-            <Text style={styles.infoValue}>{person.tipo_entrega}</Text>
+          {/* Tipo de Entrega Selector */}
+          <View style={styles.tipoSection}>
+            <Text style={styles.tipoLabel}>
+              <Ionicons name="cube" size={16} color="#4A90E2" /> Tipo de Visita:
+            </Text>
+            <View style={styles.tipoButtonsRow}>
+              {tipoOptions.map((tipo) => (
+                <TouchableOpacity
+                  key={tipo}
+                  style={[
+                    styles.tipoButton,
+                    tipoEntrega === tipo && { backgroundColor: getTipoColor(tipo) }
+                  ]}
+                  onPress={() => handleChangeTipoEntrega(tipo)}
+                  disabled={savingTipo}
+                >
+                  <Ionicons
+                    name={getTipoIcon(tipo) as any}
+                    size={18}
+                    color={tipoEntrega === tipo ? '#fff' : getTipoColor(tipo)}
+                  />
+                  <Text style={[
+                    styles.tipoButtonText,
+                    tipoEntrega === tipo && styles.tipoButtonTextActive
+                  ]}>
+                    {tipo}
+                  </Text>
+                </TouchableOpacity>
+              ))}
+            </View>
+            {savingTipo && (
+              <View style={styles.savingTipoIndicator}>
+                <ActivityIndicator size="small" color="#4A90E2" />
+                <Text style={styles.savingTipoText}>Guardando...</Text>
+              </View>
+            )}
           </View>
         </View>
 
@@ -854,6 +965,55 @@ const styles = StyleSheet.create({
   autoSaveText: {
     marginLeft: 8,
     fontSize: 14,
+    color: '#4A90E2',
+    fontStyle: 'italic',
+  },
+  tipoSection: {
+    marginTop: 16,
+    paddingTop: 16,
+    borderTopWidth: 1,
+    borderTopColor: '#E1E8ED',
+  },
+  tipoLabel: {
+    fontSize: 14,
+    fontWeight: '600',
+    color: '#2C3E50',
+    marginBottom: 12,
+  },
+  tipoButtonsRow: {
+    flexDirection: 'row',
+    gap: 10,
+  },
+  tipoButton: {
+    flex: 1,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 6,
+    paddingVertical: 12,
+    paddingHorizontal: 8,
+    borderRadius: 8,
+    backgroundColor: '#F8F9FA',
+    borderWidth: 2,
+    borderColor: '#E1E8ED',
+  },
+  tipoButtonText: {
+    fontSize: 13,
+    fontWeight: '600',
+    color: '#2C3E50',
+  },
+  tipoButtonTextActive: {
+    color: '#fff',
+  },
+  savingTipoIndicator: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    marginTop: 8,
+  },
+  savingTipoText: {
+    marginLeft: 6,
+    fontSize: 12,
     color: '#4A90E2',
     fontStyle: 'italic',
   },
