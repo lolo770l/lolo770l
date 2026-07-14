@@ -42,13 +42,13 @@ export default function PersonDetailScreen() {
   const router = useRouter();
 
   // Before visit state
-  const [antesContacto, setAntesContacto] = useState<boolean>(person.antes_contacto ?? false);
+  const [antesContacto, setAntesContacto] = useState<boolean | null>(person.antes_contacto ?? null);
   const [antesNotas, setAntesNotas] = useState(person.antes_notas || '');
   const [savingBefore, setSavingBefore] = useState(false);
 
   // Auto-save when antes de ir changes
   React.useEffect(() => {
-    if (person.antes_contacto !== null) {
+    if (antesContacto !== null) {
       autoSaveBeforeVisit();
     }
   }, [antesContacto, antesNotas]);
@@ -347,7 +347,24 @@ export default function PersonDetailScreen() {
 
         {/* Before Visit Section */}
         <View style={styles.section}>
-          <Text style={styles.sectionTitle}>Antes de Ir</Text>
+          <View style={styles.sectionHeader}>
+            <Text style={styles.sectionTitle}>Antes de Ir</Text>
+            {antesContacto !== null && (
+              <TouchableOpacity
+                onPress={() => {
+                  setAntesContacto(null);
+                  setAntesNotas('');
+                  // Delete from storage
+                  const beforeVisitKey = `before_visit_${location}_${person.row_index}`;
+                  storage.removeItem(beforeVisitKey);
+                }}
+                style={styles.resetButton}
+              >
+                <Ionicons name="refresh" size={20} color="#E74C3C" />
+                <Text style={styles.resetButtonText}>Reiniciar</Text>
+              </TouchableOpacity>
+            )}
+          </View>
           
           <Text style={styles.inputLabel}>Estado de contacto:</Text>
           <View style={styles.buttonGroup}>
@@ -570,11 +587,32 @@ const styles = StyleSheet.create({
     shadowRadius: 4,
     elevation: 3,
   },
+  sectionHeader: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+    marginBottom: 16,
+  },
   sectionTitle: {
     fontSize: 18,
     fontWeight: 'bold',
     color: '#2C3E50',
-    marginBottom: 16,
+  },
+  resetButton: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    padding: 6,
+    paddingHorizontal: 10,
+    backgroundColor: '#FFF5F5',
+    borderRadius: 6,
+    borderWidth: 1,
+    borderColor: '#E74C3C',
+  },
+  resetButtonText: {
+    marginLeft: 4,
+    fontSize: 13,
+    color: '#E74C3C',
+    fontWeight: '600',
   },
   infoRow: {
     flexDirection: 'row',

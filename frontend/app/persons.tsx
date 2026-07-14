@@ -120,7 +120,22 @@ export default function PersonsScreen() {
 
   const filterPersons = () => {
     if (!searchQuery.trim()) {
-      setFilteredPersons(persons);
+      // Sort by tipo_entrega: Tank first, then Caminando, then Pendiente
+      const sorted = [...persons].sort((a, b) => {
+        const order = { 'tank': 1, 'caminando': 2, 'pendiente': 3 };
+        const aType = a.tipo_entrega.toLowerCase();
+        const bType = b.tipo_entrega.toLowerCase();
+        
+        const aOrder = aType.includes('tank') ? order.tank : 
+                       aType.includes('caminando') ? order.caminando : 
+                       order.pendiente;
+        const bOrder = bType.includes('tank') ? order.tank : 
+                       bType.includes('caminando') ? order.caminando : 
+                       order.pendiente;
+        
+        return aOrder - bOrder;
+      });
+      setFilteredPersons(sorted);
       return;
     }
 
@@ -131,7 +146,24 @@ export default function PersonsScreen() {
         person.direccion.toLowerCase().includes(query) ||
         person.whatsapp.includes(query)
     );
-    setFilteredPersons(filtered);
+    
+    // Also sort filtered results
+    const sorted = filtered.sort((a, b) => {
+      const order = { 'tank': 1, 'caminando': 2, 'pendiente': 3 };
+      const aType = a.tipo_entrega.toLowerCase();
+      const bType = b.tipo_entrega.toLowerCase();
+      
+      const aOrder = aType.includes('tank') ? order.tank : 
+                     aType.includes('caminando') ? order.caminando : 
+                     order.pendiente;
+      const bOrder = bType.includes('tank') ? order.tank : 
+                     bType.includes('caminando') ? order.caminando : 
+                     order.pendiente;
+      
+      return aOrder - bOrder;
+    });
+    
+    setFilteredPersons(sorted);
   };
 
   const handlePersonPress = (person: Person) => {
