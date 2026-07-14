@@ -44,6 +44,7 @@ export default function PersonsScreen() {
   const [refreshing, setRefreshing] = useState(false);
   const [searchQuery, setSearchQuery] = useState('');
   const [userEmail, setUserEmail] = useState('');
+  const [stats, setStats] = useState({ total: 0, contactados: 0, sin_contactar: 0 });
   const router = useRouter();
 
   useEffect(() => {
@@ -100,6 +101,14 @@ export default function PersonsScreen() {
       );
       
       setPersons(personsWithLocalData);
+      
+      // Calculate stats
+      const contactados = personsWithLocalData.filter(p => p.antes_contacto !== null).length;
+      setStats({
+        total: personsWithLocalData.length,
+        contactados,
+        sin_contactar: personsWithLocalData.length - contactados,
+      });
     } catch (error) {
       console.error('Error loading persons:', error);
       Alert.alert('Error', 'No se pudieron cargar los datos');
@@ -262,8 +271,16 @@ export default function PersonsScreen() {
         </TouchableOpacity>
         <View style={styles.headerTextContainer}>
           <Text style={styles.title}>{location}</Text>
-          <Text style={styles.subtitle}>{persons.length} personas</Text>
+          <Text style={styles.subtitle}>
+            {stats.total} personas • {stats.contactados} contactados • {stats.sin_contactar} sin contactar
+          </Text>
         </View>
+        <TouchableOpacity
+          onPress={() => router.push(`/add-person?location=${encodeURIComponent(location)}`)}
+          style={styles.addButton}
+        >
+          <Ionicons name="add" size={28} color="#fff" />
+        </TouchableOpacity>
       </View>
 
       <View style={styles.searchContainer}>
@@ -412,6 +429,19 @@ const styles = StyleSheet.create({
   },
   headerTextContainer: {
     flex: 1,
+  },
+  addButton: {
+    backgroundColor: '#27AE60',
+    width: 44,
+    height: 44,
+    borderRadius: 22,
+    justifyContent: 'center',
+    alignItems: 'center',
+    shadowColor: '#000',
+    shadowOffset: { width: 0, height: 2 },
+    shadowOpacity: 0.2,
+    shadowRadius: 4,
+    elevation: 4,
   },
   title: {
     fontSize: 24,

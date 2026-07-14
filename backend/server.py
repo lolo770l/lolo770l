@@ -94,8 +94,18 @@ class UpdateAfterVisit(BaseModel):
     row_index: int
     encontrado: bool
     entregado: bool
-    que_hizo: str
+    que_hizo: List[str]  # Changed to list for checkboxes
     observaciones: str
+
+class AddPersonRequest(BaseModel):
+    nombre: str
+    whatsapp: str
+    otros_contacto: str
+    direccion: str
+    mail: str
+    referencia: str
+    observaciones: str
+    tipo_entrega: str
 
 # Retry decorator for Google Sheets API calls
 @retry(
@@ -420,8 +430,9 @@ async def update_after_visit(
             else:
                 parts.append("No entregado")
             
-            if update.que_hizo.strip():
-                parts.append(update.que_hizo.strip())
+            # Add selected items from que_hizo list
+            if update.que_hizo:
+                parts.extend(update.que_hizo)
             
             new_value = " - ".join(parts)
             
@@ -437,6 +448,87 @@ async def update_after_visit(
     
     except Exception as e:
         logger.error(f"Error updating after visit: {str(e)}")
+        raise HTTPException(status_code=500, detail=str(e))
+
+@api_router.post("/persons/{location_name}/add")
+async def add_person(
+    location_name: str,
+    person: AddPersonRequest,
+    email: str = Header(None, alias="authorization")
+):
+    """Add a new person to the location sheet"""
+    await verify_email(email)
+    
+    if location_name not in LOCATIONS:
+        raise HTTPException(status_code=404, detail="Location not found")
+    
+    try:
+        def add_to_sheet():
+            sheet = gc.open_by_key(LOCATIONS[location_name]).sheet1
+            
+            # Get headers to know the structure
+            headers = safe_sheet_operation(sheet.row_values, 1)
+            
+            # Build the row data based on column structure
+            # Expected: ID, '', nombre, Whatsapp, Otros, '', Direccion Primaria, Direccion Secundaria, '', Referencia, Obsevaciones, Tipo visita (Caminando)
+            new_row = [
+                '',  # ID (auto)
+                '',  # Empty
+                person.nombre,
+                person.whatsapp,
+                person.otros_contacto,
+                '',  # Empty
+                person.direccion,
+                '',  # Direccion Secundaria
+                person.mail,
+                person.referencia,
+                person.observaciones,
+                person.tipo_entrega,
+            ]
+            
+            # Append the row
+            safe_sheet_operation(sheet.append_row, new_row)
+        
+        await asyncio.to_thread(add_to_sheet)
+        return {"success": True, "message": "Persona agregada correctamente"}
+    
+    except Exception as e:
+        logger.error(f"Error adding person: {str(e)}")
+        raise HTTPException(status_code=500, detail=str(e))
+
+@api_router.get("/locations/{location_name}/stats")
+async def get_location_stats(
+    location_name: str,
+    email: str = Header(None, alias="authorization")
+):
+    """Get statistics for a location"""
+    await verify_email(email)
+    
+    if location_name not in LOCATIONS:
+        raise HTTPException(status_code=404, detail="Location not found")
+    
+    try:
+        # Get all persons to calculate stats
+        def get_stats():
+            sheet = gc.open_by_key(LOCATIONS[location_name]).sheet1
+            all_values = safe_sheet_operation(sheet.get_all_values)
+            
+            if len(all_values) < 2:
+                return {"total": 0, "contactados": 0, "sin_contactar": 0}
+            
+            total = len(all_values) - 1  # Exclude header
+            
+            return {
+                "total": total,
+                "contactados": 0,  # Will be calculated from local storage on frontend
+                "sin_contactar": total,
+            }
+        
+        stats = await asyncio.to_thread(get_stats)
+        return stats
+    
+    except Exception as e:
+        logger.error(f"Error getting stats: {str(e)}")
         raise HTTPException(status_code=500, detail=str(e))
 
 # Include router

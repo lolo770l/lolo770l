@@ -49,9 +49,19 @@ export default function PersonDetailScreen() {
   // After visit state
   const [despuesEncontrado, setDespuesEncontrado] = useState<boolean>(person.despues_encontrado ?? false);
   const [despuesEntregado, setDespuesEntregado] = useState<boolean>(person.despues_entregado ?? false);
-  const [despuesQueHizo, setDespuesQueHizo] = useState(person.despues_que_hizo || '');
+  const [despuesQueHizo, setDespuesQueHizo] = useState<string[]>([]);
   const [despuesObservaciones, setDespuesObservaciones] = useState('');
   const [savingAfter, setSavingAfter] = useState(false);
+
+  const queHizoOptions = ['tfilin', 'vela', 'mezuza', 'ois', 'kit'];
+
+  const toggleQueHizo = (option: string) => {
+    if (despuesQueHizo.includes(option)) {
+      setDespuesQueHizo(despuesQueHizo.filter(item => item !== option));
+    } else {
+      setDespuesQueHizo([...despuesQueHizo, option]);
+    }
+  };
 
   const handleSaveBeforeVisit = async () => {
     setSavingBefore(true);
@@ -382,16 +392,22 @@ export default function PersonDetailScreen() {
           </TouchableOpacity>
 
           <Text style={styles.inputLabel}>¿Qué se hizo?</Text>
-          <TextInput
-            style={styles.textArea}
-            placeholder="Describe qué se hizo en la visita..."
-            placeholderTextColor="#95A5A6"
-            value={despuesQueHizo}
-            onChangeText={setDespuesQueHizo}
-            multiline
-            numberOfLines={3}
-            textAlignVertical="top"
-          />
+          <View style={styles.checkboxGrid}>
+            {queHizoOptions.map((option) => (
+              <TouchableOpacity
+                key={option}
+                style={styles.checkboxRow}
+                onPress={() => toggleQueHizo(option)}
+              >
+                <Ionicons
+                  name={despuesQueHizo.includes(option) ? 'checkbox' : 'square-outline'}
+                  size={24}
+                  color={despuesQueHizo.includes(option) ? '#4A90E2' : '#BDC3C7'}
+                />
+                <Text style={styles.checkboxLabel}>{option}</Text>
+              </TouchableOpacity>
+            ))}
+          </View>
 
           <Text style={styles.inputLabel}>Observaciones:</Text>
           <TextInput
@@ -496,12 +512,18 @@ const styles = StyleSheet.create({
   checkboxRow: {
     flexDirection: 'row',
     alignItems: 'center',
+    marginBottom: 12,
+  },
+  checkboxGrid: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: 8,
     marginBottom: 16,
   },
   checkboxLabel: {
     fontSize: 16,
     color: '#2C3E50',
-    marginLeft: 12,
+    marginLeft: 8,
   },
   inputLabel: {
     fontSize: 14,
