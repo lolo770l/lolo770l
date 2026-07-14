@@ -46,21 +46,34 @@ export default function PersonDetailScreen() {
   const [antesNotas, setAntesNotas] = useState(person.antes_notas || '');
   const [savingBefore, setSavingBefore] = useState(false);
 
+  // Auto-save when antes de ir changes
+  React.useEffect(() => {
+    if (person.antes_contacto !== null) {
+      autoSaveBeforeVisit();
+    }
+  }, [antesContacto, antesNotas]);
+
   // After visit state
   const [despuesEncontrado, setDespuesEncontrado] = useState<boolean>(person.despues_encontrado ?? false);
   const [despuesEntregado, setDespuesEntregado] = useState<boolean>(person.despues_entregado ?? false);
   const [despuesQueHizo, setDespuesQueHizo] = useState<string[]>([]);
+  const [despuesQueHizoTexto, setDespuesQueHizoTexto] = useState('');
   const [despuesObservaciones, setDespuesObservaciones] = useState('');
   const [savingAfter, setSavingAfter] = useState(false);
+  const [autoSaving, setAutoSaving] = useState(false);
 
-  const queHizoOptions = ['tfilin', 'vela', 'mezuza', 'ois', 'kit'];
+  const queHizoOptions = ['tfilin', 'vela', 'mezuza', 'ois', 'kit', 'dvar tora'];
 
   const toggleQueHizo = (option: string) => {
+    let newQueHizo: string[];
     if (despuesQueHizo.includes(option)) {
-      setDespuesQueHizo(despuesQueHizo.filter(item => item !== option));
+      newQueHizo = despuesQueHizo.filter(item => item !== option);
     } else {
-      setDespuesQueHizo([...despuesQueHizo, option]);
+      newQueHizo = [...despuesQueHizo, option];
     }
+    setDespuesQueHizo(newQueHizo);
+    // Auto-save after a short delay
+    setTimeout(() => autoSaveAfterVisit(newQueHizo, despuesQueHizoTexto), 1000);
   };
 
   const handleSaveBeforeVisit = async () => {
@@ -79,6 +92,50 @@ export default function PersonDetailScreen() {
       Alert.alert('Error', 'No se pudieron guardar los datos');
     } finally {
       setSavingBefore(false);
+    }
+  };
+
+  const autoSaveBeforeVisit = async () => {
+    try {
+      const beforeVisitKey = `before_visit_${location}_${person.row_index}`;
+      await storage.setItem(beforeVisitKey, JSON.stringify({
+        contacto: antesContacto,
+        notas: antesNotas,
+      }));
+    } catch (error) {
+      console.error('Error auto-saving before visit:', error);
+    }
+  };
+
+  const autoSaveAfterVisit = async (queHizoList?: string[], queHizoText?: string) => {
+    if (autoSaving || savingAfter) return;
+    
+    setAutoSaving(true);
+    try {
+      const email = await storage.getItem('user_email', '');
+      
+      await fetch(
+        `${EXPO_PUBLIC_BACKEND_URL}/api/persons/${encodeURIComponent(location)}/after-visit`,
+        {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            'authorization': email,
+          },
+          body: JSON.stringify({
+            row_index: person.row_index,
+            encontrado: despuesEncontrado,
+            entregado: despuesEntregado,
+            que_hizo: queHizoList || despuesQueHizo,
+            que_hizo_texto: queHizoText !== undefined ? queHizoText : despuesQueHizoTexto,
+            observaciones: despuesObservaciones,
+          }),
+        }
+      );
+    } catch (error) {
+      console.error('Error auto-saving after visit:', error);
+    } finally {
+      setAutoSaving(false);
     }
   };
 
@@ -369,7 +426,10 @@ export default function PersonDetailScreen() {
           
           <TouchableOpacity
             style={styles.checkboxRow}
-            onPress={() => setDespuesEncontrado(!despuesEncontrado)}
+            onPress={() => {
+              setDespuesEncontrado(!despuesEncontrado);
+              setTimeout(() => autoSaveAfterVisit(), 1000);
+            }}
           >
             <Ionicons
               name={despuesEncontrado ? 'checkbox' : 'square-outline'}
@@ -381,7 +441,10 @@ export default function PersonDetailScreen() {
 
           <TouchableOpacity
             style={styles.checkboxRow}
-            onPress={() => setDespuesEntregado(!despuesEntregado)}
+            onPress={() => {
+              setDespuesEntregado(!despuesEntregado);
+              setTimeout(() => autoSaveAfterVisit(), 1000);
+            }}
           >
             <Ionicons
               name={despuesEntregado ? 'checkbox' : 'square-outline'}
@@ -409,17 +472,42 @@ export default function PersonDetailScreen() {
             ))}
           </View>
 
+          <Text style={styles.inputLabel}>Otros (escribe libremente):</Text>
+          <TextInput
+            style={styles.textArea}
+            placeholder="Escribe cualquier otro detalle..."
+            placeholderTextColor="#95A5A6"
+            value={despuesQueHizoTexto}
+            onChangeText={(text) => {
+              setDespuesQueHizoTexto(text);
+              setTimeout(() => autoSaveAfterVisit(despuesQueHizo, text), 1500);
+            }}
+            multiline
+            numberOfLines={2}
+            textAlignVertical="top"
+          />
+
           <Text style={styles.inputLabel}>Observaciones:</Text>
           <TextInput
             style={styles.textArea}
             placeholder="Observaciones adicionales..."
             placeholderTextColor="#95A5A6"
             value={despuesObservaciones}
-            onChangeText={setDespuesObservaciones}
+            onChangeText={(text) => {
+              setDespuesObservaciones(text);
+              setTimeout(() => autoSaveAfterVisit(despuesQueHizo, despuesQueHizoTexto), 1500);
+            }}
             multiline
             numberOfLines={3}
             textAlignVertical="top"
           />
+
+          {autoSaving && (
+            <View style={styles.autoSaveIndicator}>
+              <ActivityIndicator size="small" color="#4A90E2" />
+              <Text style={styles.autoSaveText}>Guardando automáticamente...</Text>
+            </View>
+          )}
 
           <TouchableOpacity
             style={[styles.saveButton, styles.saveButtonSuccess, savingAfter && styles.buttonDisabled]}
@@ -431,7 +519,7 @@ export default function PersonDetailScreen() {
             ) : (
               <>
                 <Ionicons name="checkmark-circle" size={20} color="#fff" />
-                <Text style={styles.saveButtonText}>Guardar en Excel</Text>
+                <Text style={styles.saveButtonText}>Guardar Ahora (opcional)</Text>
               </>
             )}
           </TouchableOpacity>
@@ -592,5 +680,18 @@ const styles = StyleSheet.create({
     fontSize: 16,
     fontWeight: '600',
     marginLeft: 8,
+  },
+  autoSaveIndicator: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    padding: 8,
+    marginTop: 8,
+  },
+  autoSaveText: {
+    marginLeft: 8,
+    fontSize: 14,
+    color: '#4A90E2',
+    fontStyle: 'italic',
   },
 });

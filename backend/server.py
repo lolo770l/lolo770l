@@ -94,7 +94,8 @@ class UpdateAfterVisit(BaseModel):
     row_index: int
     encontrado: bool
     entregado: bool
-    que_hizo: List[str]  # Changed to list for checkboxes
+    que_hizo: List[str]  # Checkboxes
+    que_hizo_texto: str  # Free text
     observaciones: str
 
 class AddPersonRequest(BaseModel):
@@ -433,6 +434,10 @@ async def update_after_visit(
             # Add selected items from que_hizo list
             if update.que_hizo:
                 parts.extend(update.que_hizo)
+            
+            # Add free text if provided
+            if update.que_hizo_texto.strip():
+                parts.append(update.que_hizo_texto.strip())
             
             new_value = " - ".join(parts)
             
