@@ -16,12 +16,13 @@ import { useTheme } from '@/src/contexts/ThemeContext';
 const EXPO_PUBLIC_BACKEND_URL = process.env.EXPO_PUBLIC_BACKEND_URL;
 
 interface LocationStats {
-  tfilin: number;
-  vela: number;
-  mezuza: number;
-  ois: number;
-  kit: number;
-  'dvar tora': number;
+  Tefilin: number;
+  Vela: number;
+  Mezuza: number;
+  Ois: number;
+  Kit: number;
+  'Dvar Tora': number;
+  Actividad: number;
   visitas: number;
   encontrados: number;
   province: string;
@@ -44,7 +45,7 @@ export default function StatisticsScreen() {
   const [selectedView, setSelectedView] = useState<'general' | 'province' | 'location'>('general');
   const [error, setError] = useState<string | null>(null);
 
-  const trackedItems = ['tfilin', 'vela', 'mezuza', 'ois', 'kit', 'dvar tora'];
+  const trackedItems = ['Tefilin', 'Vela', 'Mezuza', 'Ois', 'Kit', 'Dvar Tora', 'Actividad'];
 
   const fetchStatistics = useCallback(async () => {
     try {
@@ -115,24 +116,26 @@ export default function StatisticsScreen() {
 
   const getItemIcon = (item: string): string => {
     const icons: { [key: string]: string } = {
-      'tfilin': 'ribbon',
-      'vela': 'flame',
-      'mezuza': 'home',
-      'ois': 'book',
-      'kit': 'gift',
-      'dvar tora': 'document-text',
+      'Tefilin': 'ribbon',
+      'Vela': 'flame',
+      'Mezuza': 'home',
+      'Ois': 'book',
+      'Kit': 'gift',
+      'Dvar Tora': 'document-text',
+      'Actividad': 'people',
     };
     return icons[item] || 'ellipse';
   };
 
   const getItemColor = (item: string): string => {
     const colors: { [key: string]: string } = {
-      'tfilin': '#4A90E2',
-      'vela': '#F39C12',
-      'mezuza': '#27AE60',
-      'ois': '#9B59B6',
-      'kit': '#E74C3C',
-      'dvar tora': '#1ABC9C',
+      'Tefilin': '#4A90E2',
+      'Vela': '#F39C12',
+      'Mezuza': '#27AE60',
+      'Ois': '#9B59B6',
+      'Kit': '#E74C3C',
+      'Dvar Tora': '#1ABC9C',
+      'Actividad': '#3498DB',
     };
     return colors[item] || '#7F8C8D';
   };
@@ -226,7 +229,7 @@ export default function StatisticsScreen() {
             <View style={styles.statsGrid}>
               {trackedItems.map(item => 
                 renderStatItem(
-                  item.charAt(0).toUpperCase() + item.slice(1),
+                  item,
                   stats.general[item] || 0,
                   getItemIcon(item),
                   getItemColor(item)
@@ -259,7 +262,7 @@ export default function StatisticsScreen() {
                 <View style={styles.statsGrid}>
                   {trackedItems.map(item => 
                     renderStatItem(
-                      item.charAt(0).toUpperCase() + item.slice(1),
+                      item,
                       data[item as keyof LocationStats] as number || 0,
                       getItemIcon(item),
                       getItemColor(item)
@@ -303,7 +306,7 @@ export default function StatisticsScreen() {
                 <View style={styles.statsGrid}>
                   {trackedItems.map(item => 
                     renderStatItem(
-                      item.charAt(0).toUpperCase() + item.slice(1),
+                      item,
                       data[item as keyof LocationStats] as number || 0,
                       getItemIcon(item),
                       getItemColor(item)

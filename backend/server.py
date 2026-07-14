@@ -635,8 +635,8 @@ async def get_statistics(email: str = Header(None, alias="authorization")):
     """Get aggregated statistics for 'Qué se hizo' items across all locations"""
     await verify_email(email)
     
-    # Define the items we want to track
-    tracked_items = ['tfilin', 'vela', 'mezuza', 'ois', 'kit', 'dvar tora']
+    # Define the items we want to track (case-insensitive matching)
+    tracked_items = ['Tefilin', 'Vela', 'Mezuza', 'Ois', 'Kit', 'Dvar Tora', 'Actividad']
     
     try:
         def calculate_stats():

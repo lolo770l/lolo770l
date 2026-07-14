@@ -66,7 +66,7 @@ export default function PersonDetailScreen() {
   const [savingTipo, setSavingTipo] = useState(false);
   const tipoOptions = ['Tank', 'Caminando', 'Pendiente'];
 
-  const queHizoOptions = ['tfilin', 'vela', 'mezuza', 'ois', 'kit', 'dvar tora'];
+  const queHizoOptions = ['Tefilin', 'Vela', 'Mezuza', 'Ois', 'Kit', 'Dvar Tora', 'Actividad'];
 
   const incrementQueHizo = (option: string) => {
     const newQueHizo = { ...despuesQueHizo };
