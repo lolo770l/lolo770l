@@ -269,6 +269,67 @@ LOCATION_REGIONS = {
 
 CURRENT_ROUND = '5786'
 
+# Province aliases -> canonical province name. Used to derive province from the
+# location name (e.g. "General Roca, Río Negro") without reading the sheet,
+# which avoids exhausting the Google Sheets API quota.
+PROVINCE_ALIASES = {
+    'Buenos Aires': ['bs as', 'bs. as', 'buenos aires', 'caba', 'capital federal'],
+    'Córdoba': ['cordoba', 'córdoba'],
+    'Santa Fe': ['santa fe'],
+    'Mendoza': ['mendoza'],
+    'Tucumán': ['tucuman', 'tucumán'],
+    'Entre Ríos': ['entre rios', 'entre ríos'],
+    'Salta': ['salta'],
+    'Chaco': ['chaco'],
+    'Corrientes': ['corrientes'],
+    'Misiones': ['misiones'],
+    'Santiago del Estero': ['santiago del estero'],
+    'San Juan': ['san juan', 's juan'],
+    'Jujuy': ['jujuy'],
+    'Río Negro': ['rio negro', 'río negro'],
+    'Neuquén': ['neuquen', 'neuquén'],
+    'Formosa': ['formosa'],
+    'Chubut': ['chubut'],
+    'San Luis': ['san luis'],
+    'Catamarca': ['catamarca'],
+    'La Rioja': ['la rioja'],
+    'La Pampa': ['la pampa'],
+    'Santa Cruz': ['santa cruz'],
+    'Tierra del Fuego': ['tierra del fuego'],
+}
+
+
+def province_from_name(name: str) -> str:
+    """Derive the province from a location name without reading the sheet."""
+    lowered = name.lower()
+    suffix = lowered.split(',')[-1].strip() if ',' in lowered else lowered
+    # Match the part after the comma first, then the whole name
+    for candidate in (suffix, lowered):
+        for province, aliases in PROVINCE_ALIASES.items():
+            for alias in aliases:
+                if alias in candidate:
+                    return province
+    return "Sin Provincia"
+
+
+def find_round_column(headers) -> Optional[int]:
+    """Find the column index for the current Jewish-calendar round.
+    Prefers CURRENT_ROUND; otherwise falls back to the highest 57xx year found."""
+    import re
+    for i, header in enumerate(headers):
+        if CURRENT_ROUND in str(header):
+            return i
+    best_year = -1
+    best_index = None
+    for i, header in enumerate(headers):
+        m = re.search(r'(57\d{2})', str(header))
+        if m and int(m.group(1)) > best_year:
+            best_year = int(m.group(1))
+            best_index = i
+    return best_index
+
+
+
 # Create the main app
 app = FastAPI()
 api_router = APIRouter(prefix="/api")
@@ -434,61 +495,17 @@ async def get_locations(email: str = Header(None, alias="authorization")):
     """Get list of available locations grouped by province"""
     await verify_email(email)
     
-    locations_list = []
-    for name, sheet_id in LOCATIONS.items():
-        # Analyze province by reading addresses
-        try:
-            def get_province():
-                sheet = gc.open_by_key(sheet_id).sheet1
-                all_values = safe_sheet_operation(sheet.get_all_values)
-                
-                if len(all_values) < 2:
-                    return "Sin Provincia"
-                
-                # Find direccion column
-                headers = all_values[0]
-                direccion_col = None
-                for i, header in enumerate(headers):
-                    if 'direccion primaria' in str(header).lower():
-                        direccion_col = i
-                        break
-                
-                if not direccion_col:
-                    return "Sin Provincia"
-                
-                # Count provinces in addresses
-                province_counts = {}
-                provinces = ['buenos aires', 'córdoba', 'santa fe', 'mendoza', 'tucumán', 
-                           'entre ríos', 'salta', 'chaco', 'corrientes', 'misiones', 
-                           'santiago del estero', 'san juan', 'jujuy', 'río negro', 
-                           'neuquén', 'formosa', 'chubut', 'san luis', 'catamarca', 
-                           'la rioja', 'la pampa', 'santa cruz', 'tierra del fuego']
-                
-                for row in all_values[1:]:
-                    if len(row) > direccion_col:
-                        direccion = str(row[direccion_col]).lower()
-                        for province in provinces:
-                            if province in direccion:
-                                province_counts[province] = province_counts.get(province, 0) + 1
-                
-                # Return most common province
-                if province_counts:
-                    most_common = max(province_counts, key=province_counts.get)
-                    return most_common.title()
-                
-                return "Sin Provincia"
-            
-            province = await asyncio.to_thread(get_province)
-        except Exception as e:
-            logger.error(f"Error analyzing province for {name}: {str(e)}")
-            province = "Sin Provincia"
-        
-        locations_list.append({
+    # Province is derived from the location name (no Google Sheets reads),
+    # which keeps this endpoint fast and avoids exhausting the API quota.
+    locations_list = [
+        {
             "name": name,
             "sheet_id": sheet_id,
-            "province": province
-        })
-    
+            "province": province_from_name(name),
+        }
+        for name, sheet_id in LOCATIONS.items()
+    ]
+
     return locations_list
 
 @api_router.get("/users", response_model=List[UserListResponse])
@@ -657,7 +674,7 @@ async def get_persons(location_name: str, email: str = Header(None, alias="autho
                 base_cols['referencia'] = i
             elif 'obsevacion' in header_lower or 'observacion' in header_lower:
                 base_cols['observaciones'] = i
-            elif 'tipo' in header_lower and 'visita' in header_lower:
+            elif 'tipo' in header_lower and ('visita' in header_lower or 'entrega' in header_lower):
                 base_cols['tipo_entrega'] = i
         
         # Set defaults if not found
@@ -680,12 +697,9 @@ async def get_persons(location_name: str, email: str = Header(None, alias="autho
         
         logger.info(f"Column mapping: {base_cols}")
         
-        # Find the column index for current round (5786)
-        round_col_index = None
-        for i, header in enumerate(headers):
-            if CURRENT_ROUND in str(header):
-                round_col_index = i
-                break
+        # Find the column index for current round (dynamic: prefers CURRENT_ROUND,
+        # falls back to the highest 57xx year column present in this sheet)
+        round_col_index = find_round_column(headers)
         
         persons = []
         for idx, row in enumerate(all_values[1:], start=2):  # Start from row 2 (1-indexed)
@@ -959,12 +973,22 @@ async def update_after_visit(
             headers = safe_sheet_operation(sheet.row_values, 1)
             round_col_index = None
             observaciones_col_index = None
+            best_year = -1
+            import re as _re
             
             for i, header in enumerate(headers, start=1):
                 if CURRENT_ROUND in str(header):
                     round_col_index = i
                 if 'observacion' in str(header).lower():
                     observaciones_col_index = i
+            
+            # Fallback: highest 57xx year column if CURRENT_ROUND not present
+            if not round_col_index:
+                for i, header in enumerate(headers, start=1):
+                    m = _re.search(r'(57\d{2})', str(header))
+                    if m and int(m.group(1)) > best_year:
+                        best_year = int(m.group(1))
+                        round_col_index = i
             
             if not round_col_index:
                 raise ValueError(f"Column for round {CURRENT_ROUND} not found")
@@ -1074,7 +1098,7 @@ async def update_tipo_entrega(
             
             for i, header in enumerate(headers, start=1):
                 header_lower = str(header).lower().strip()
-                if 'tipo' in header_lower and 'visita' in header_lower:
+                if 'tipo' in header_lower and ('visita' in header_lower or 'entrega' in header_lower):
                     tipo_col_index = i
                     break
             
@@ -1155,36 +1179,14 @@ async def get_statistics(email: str = Header(None, alias="authorization")):
                     
                     headers = all_values[0]
                     
-                    # Find the round column (5786)
-                    round_col_index = None
-                    direccion_col_index = None
-                    for i, header in enumerate(headers):
-                        if CURRENT_ROUND in str(header):
-                            round_col_index = i
-                        if 'direccion primaria' in str(header).lower():
-                            direccion_col_index = i
+                    # Find the round column (dynamic: CURRENT_ROUND or highest 57xx)
+                    round_col_index = find_round_column(headers)
                     
                     if round_col_index is None:
                         continue
                     
-                    # Determine province from addresses
-                    province = "Sin Provincia"
-                    provinces = ['buenos aires', 'córdoba', 'santa fe', 'mendoza', 'tucumán', 
-                               'entre ríos', 'salta', 'chaco', 'corrientes', 'misiones', 
-                               'santiago del estero', 'san juan', 'jujuy', 'río negro', 
-                               'neuquén', 'formosa', 'chubut', 'san luis', 'catamarca', 
-                               'la rioja', 'la pampa', 'santa cruz', 'tierra del fuego']
-                    
-                    if direccion_col_index:
-                        province_counts = {}
-                        for row in all_values[1:]:
-                            if len(row) > direccion_col_index:
-                                direccion = str(row[direccion_col_index]).lower()
-                                for p in provinces:
-                                    if p in direccion:
-                                        province_counts[p] = province_counts.get(p, 0) + 1
-                        if province_counts:
-                            province = max(province_counts, key=province_counts.get).title()
+                    # Determine province from the location name (fast, no scan)
+                    province = province_from_name(location_name)
                     
                     # Initialize location stats
                     location_stats = {item: 0 for item in tracked_items}

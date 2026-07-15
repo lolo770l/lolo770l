@@ -86,6 +86,24 @@ export default function MapScreen() {
     fetchCoordinates();
   }, [fetchCoordinates]);
 
+  // On web the map is an <iframe>, so listen for marker clicks via postMessage
+  useEffect(() => {
+    if (Platform.OS !== 'web') return;
+    const handler = (event: any) => {
+      try {
+        const message = JSON.parse(event.data);
+        if (message.type === 'markerClick') {
+          const person = persons.find(p => p.row_index === message.data.row_index);
+          if (person) setSelectedPerson(person);
+        }
+      } catch (e) {
+        // ignore non-JSON messages
+      }
+    };
+    window.addEventListener('message', handler);
+    return () => window.removeEventListener('message', handler);
+  }, [persons]);
+
   const generateMapHtml = () => {
     if (persons.length === 0) return '';
     
@@ -163,10 +181,12 @@ export default function MapScreen() {
       bounds.push([m.lat, m.lng]);
       
       marker.on('click', () => {
-        window.ReactNativeWebView.postMessage(JSON.stringify({
-          type: 'markerClick',
-          data: m
-        }));
+        const payload = JSON.stringify({ type: 'markerClick', data: m });
+        if (window.ReactNativeWebView && window.ReactNativeWebView.postMessage) {
+          window.ReactNativeWebView.postMessage(payload);
+        } else if (window.parent) {
+          window.parent.postMessage(payload, '*');
+        }
       });
     });
     
@@ -264,14 +284,24 @@ export default function MapScreen() {
 
       {/* Map */}
       {mapHtml ? (
-        <WebView
-          ref={webViewRef}
-          style={[styles.map, pendingGeocode > 0 && { marginTop: 120 }]}
-          source={{ html: mapHtml }}
-          onMessage={handleWebViewMessage}
-          javaScriptEnabled={true}
-          domStorageEnabled={true}
-        />
+        Platform.OS === 'web' ? (
+          <View style={[styles.map, pendingGeocode > 0 && { marginTop: 120 }]}>
+            {React.createElement('iframe', {
+              srcDoc: mapHtml,
+              style: { border: 'none', width: '100%', height: '100%', flexGrow: 1 },
+              title: 'map',
+            })}
+          </View>
+        ) : (
+          <WebView
+            ref={webViewRef}
+            style={[styles.map, pendingGeocode > 0 && { marginTop: 120 }]}
+            source={{ html: mapHtml }}
+            onMessage={handleWebViewMessage}
+            javaScriptEnabled={true}
+            domStorageEnabled={true}
+          />
+        )
       ) : (
         <View style={[styles.map, styles.centered]}>
           <Ionicons name="map-outline" size={64} color="#BDC3C7" />
