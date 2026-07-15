@@ -1,0 +1,56 @@
+{
+  "summary": "Backend geocoding fix (Photon + town-center fallback) is VERIFIED WORKING for the primary flow. /api/persons/General Roca, Río Negro/coordinates returns 39 total, 27 geocoded, 0 pending; tipo=Tank→16/16, Caminando→11/11, Pendiente→12 total but 0 geocoded (no addresses, expected). Cached calls return in ~0.5s. Auth returns is_super_admin=true. 11/11 focused pytest tests PASSED after Google-Sheets quota reset. CRITICAL frontend issue: on Expo WEB preview the map screen shows 'React Native WebView does not support this platform.' – the Leaflet map + markers will only render on iOS/Android native (Expo Go / build), NOT in the browser preview the user is currently viewing. Multiple secondary backend concerns: /api/locations reads all 225 sheets on every call and blows the 60 req/min Google Sheets quota (returns 'Sin Provincia' for ~all locations after the burst), which cascades and makes /api/persons/* return 500 for several minutes; also a column-mapping bug where 'tipo_entrega' is only detected when the header contains both 'tipo' AND 'visita' (real sheets use 'Tipo de entregas'/'Tipo de entrega'); and CURRENT_ROUND='5786' hardcoded while General Roca's sheet only has a '5784' column.",
+  "backend_issues": {
+    "critical": [
+      {"endpoint": "/api/locations", "issue": "Reads all 225 Google Sheets sequentially every call – bursts past the 60 req/min per-service-account quota. Result: nearly all locations come back with province='Sin Provincia' (the per-location try/except swallows the 429), AND for the next ~90–180s ALL other endpoints that touch Sheets (e.g. /api/persons/*, /api/persons/*/coordinates) return 500 'Quota exceeded'. Must cache province results in Mongo (compute once, persist), or read only for the caller's allowed provinces.", "priority": "CRITICAL"},
+      {"endpoint": "/api/persons/{location} (server.py:660)", "issue": "Column-mapping detects 'tipo_entrega' only when header contains BOTH 'tipo' AND 'visita'. Real sheets use 'Tipo de entrega' / 'Tipo de entregas' (no 'visita'). When missed, defaults to col 8 which also holds 'referencia' → tipo_entrega ends up being the referencia text and NEVER matches Tank/Caminando/Pendiente, so the map filter/badge is empty for those sheets. Change condition to: 'tipo' in header AND ('entrega' in header OR 'visita' in header).", "priority": "HIGH"}
+    ],
+    "minor": [
+      {"endpoint": "server.py CURRENT_ROUND='5786'", "issue": "Hard-coded round. General Roca sheet still has column '5784' → despues_encontrado / despues_que_hizo always None. Make configurable or auto-detect the latest round column."},
+      {"endpoint": "/api/persons/{location}/coordinates", "issue": "batch=25 per call means locations with >25 addresses require 15-second re-polls; also each call re-reads the whole sheet even when nothing new to geocode (person list not cached, only geocode is). Consider caching the person list briefly (30s) to reduce Sheets calls."},
+      {"endpoint": "safe_sheet_operation (server.py:369)", "issue": "Tenacity retry maxes at ~30s of backoff (5 attempts × 10s). Real Sheets per-minute quota can stay saturated longer, so retries still surface 500. Consider longer max wait (30-45s) and/or Mongo-side caching of person rows."}
+    ]
+  },
+  "frontend_issues": {
+    "ui_bugs": [
+      {"component": "app/map.tsx (react-native-webview)", "issue": "On Expo WEB the WebView renders the literal text 'React Native WebView does not support this platform.' – so the Leaflet map + markers do NOT display in the browser preview. Only the header + '16/16' badge show. Works on native builds only. If the user is validating in the web preview, they will still see no markers – FIX by conditionally rendering an <iframe srcDoc={mapHtml}> on Platform.OS === 'web' (or use react-leaflet).", "testID": "N/A", "priority": "CRITICAL"},
+      {"component": "Locations list", "issue": "Screen stays on 'Cargando localidades…' for the ~12–60s it takes /api/locations to return (or forever if that endpoint 500s). No timeout, no error UI, no province badge quality (all show 'Sin Provincia' because of the backend issue above).", "testID": "N/A", "priority": "HIGH"},
+      {"component": "All screens", "issue": "No testID / data-testid attributes on TextInput, TouchableOpacity, buttons, list items, bottom-nav tabs, badges. Automated testing has to rely on text matching. Add testID to at least: email input, Ingresar button, location list item, add-person FAB, bottom-nav Tank/Caminando/Pendiente/Ex/Lista, back button, badge.", "testID": "missing everywhere", "priority": "MEDIUM"}
+    ],
+    "integration_issues": [
+      {"flow": "Persons list load", "issue": "When Sheets quota is exhausted by a preceding /api/locations call, /api/persons/{loc} returns 500 and the persons screen silently shows 'No hay personas registradas' (badge '0 personas') – misleading; user thinks the location is empty. Show a real error + retry.", "affected_testIDs": ["persons-screen"]}
+    ],
+    "design_issues": [
+      {"screen": "map.tsx", "issues": ["Header uses paddingTop:50 which is fine on iOS but on Android/web may sit under the browser chrome; map area marginTop:85 is a fixed offset – on tall banners (pendingGeocode>0) the offset becomes 120 but tiles under the banner may still be blocked."]}
+    ],
+    "react_native_issues": [
+      {"component": "react-native-webview on web", "issue": "Not supported on web – library prints the fallback message directly in the DOM. Reference: /app/frontend/app/map.tsx:267 (<WebView …/>). Migration: conditionally render iframe/react-leaflet on Platform.OS==='web'."},
+      {"component": "Deprecation warning: shadow* style props", "issue": "Console repeatedly warns: '\"shadow*\" style props are deprecated. Use \"boxShadow\".' Appears in persons.tsx (styles.personCard, addButton, searchContainer, bottomNav) and map.tsx (styles.infoPanel). Reference: /app/frontend/app/persons.tsx:527, 549, 576, 650; /app/frontend/app/map.tsx:391-395."},
+      {"component": "Deprecation warning: props.pointerEvents", "issue": "'props.pointerEvents is deprecated. Use style.pointerEvents' – triggered while navigating to /locations. Locate and migrate."}
+    ]
+  },
+  "test_report_links": ["/app/backend/tests/test_mitzva_backend.py", "/app/test_reports/pytest/mitzva_results.xml"],
+  "action_items": [
+    "FRONTEND CRITICAL: Make map.tsx work on Platform.OS==='web' (WebView unsupported). Use an <iframe srcDoc={mapHtml} …/> when Platform.OS==='web', or swap to react-leaflet. Without this the user's web-preview complaint ('markers not appearing') is still 100% reproducible even though the backend now returns markers correctly.",
+    "BACKEND: Cache province detection results per sheet_id in MongoDB (e.g. db.location_meta). /api/locations should compute province lazily (once) and return cached values on subsequent calls. This eliminates the 225-sheet burst and stops the cascade of 429s that poison every other endpoint.",
+    "BACKEND: In /api/persons column mapping, detect 'tipo_entrega' when header contains 'tipo' AND ('entrega' in header OR 'visita' in header). Verify with a sheet like 'General Roca' (header 'Tipo de entrega') AND with sheets that have 'Tipo de entregas'.",
+    "BACKEND: Make CURRENT_ROUND configurable via env or auto-detect the latest 4-digit round column present in the sheet (e.g. max of ['5784','5785','5786'] found in headers).",
+    "FRONTEND: Add testID attributes to interactive elements (email input, Ingresar btn, location card, add-person FAB, bottom-nav tabs, back button, map header badge, marker info-panel action buttons).",
+    "FRONTEND: /locations screen – add timeout + error UI + Reintentar button; also display real province in the location card once the caching fix ships (currently every card shows 'Sin Provincia').",
+    "FRONTEND: Migrate shadow* style props to boxShadow (RN 0.76+) and props.pointerEvents to style.pointerEvents to clear console warnings."
+  ],
+  "critical_code_review_comments": [
+    "server.py is ~1250 lines with a giant hardcoded LOCATIONS dict (225 entries) and LOCATION_REGIONS. Split into modules: config/locations.py (constants), routes/persons.py, routes/coordinates.py, routes/locations.py, routes/users.py, services/sheets.py.",
+    "Geocoding block inside /coordinates uses `import re, random` inside the handler – move to module-level imports.",
+    "safe_sheet_operation catches APIError but the `raise HTTPException` branch is inside the retry-decorated function, so non-429 APIErrors are raised as HTTPException which tenacity does NOT retry – fine, but confusing. Prefer classifying errors before tenacity.",
+    "MongoDB documents in geocode_cache are keyed only by raw address string – no lowercasing/normalization → two persons with 'Chacabuco 1546' vs 'chacabuco 1546' would geocode twice.",
+    "Frontend map.tsx has no error UI when fetch returns non-200; it just Alert.alert then leaves the loader off, hiding backend 500s from the user."
+  ],
+  "updated_files": ["/app/backend/tests/test_mitzva_backend.py (new)"],
+  "success_rate": {"backend": "100% (11/11 focused tests) once quota not exhausted; /api/locations returns 200 but with degraded province data", "frontend": "Login OK, Map header/badge OK (16/16), Map body BROKEN on web (WebView unsupported)"},
+  "seed_data_creation": "None. Used real Google Sheet for 'General Roca, Río Negro'.",
+  "retest_needed": true,
+  "should_main_agent_self_test": false,
+  "context_for_next_testing_agent": "1) /api/locations is a QUOTA BOMB – any test that calls it will 429 the sheets API for ~90-180s and break subsequent /api/persons* tests. Wait ~3 minutes between /api/locations calls, or exclude it (as done via -k 'not test_locations_list'). 2) Photon geocoding works – verified with General Roca returning valid Argentine lat/lng (~-39.03, -67.58). 3) The WEB preview cannot render the map (react-native-webview not supported on web). To visually verify markers you need a native/Expo Go build OR the main agent must patch map.tsx to render an <iframe> on web. 4) storage utility JSON-encodes values, so if you preset localStorage in Playwright you MUST use JSON.stringify(email), otherwise the util throws SyntaxError and treats the user as logged-out. 5) Test admin: lior.duek15@gmail.com. Test location: 'General Roca, Río Negro'. Test tipos: Tank (16), Caminando (11), Pendiente (12 total, 0 with addresses).",
+  "rca_of_issue": "Original complaint: 'markers not appearing on map'. Root cause was Nominatim geocoding failures/rate-limits – FIXED backend-side by switching to Photon (https://photon.komoot.io/api/) with town-center fallback and light scatter. Verified: /api/persons/General Roca, Río Negro/coordinates returns lat/lng within Argentina, geocoded==total for Tank & Caminando, cache hits return in <1s. HOWEVER the user's web preview still shows NO markers because react-native-webview does not render on Platform.OS==='web' (renders 'React Native WebView does not support this platform.' text). Frontend Map screen must be patched with a web-specific renderer (iframe srcDoc={mapHtml} or react-leaflet) for the fix to be visible in the browser preview. On native mobile builds the fix should already work."
+}

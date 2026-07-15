@@ -781,64 +781,76 @@ async def get_persons_with_coordinates(
             else:
                 addresses_to_geocode.append(person)
         
-        # Geocode missing addresses (limit to avoid timeout)
-        async with httpx.AsyncClient() as client:
-            for person in addresses_to_geocode[:10]:  # Limit per request
-                try:
-                    # Clean address: remove postal codes like R8332
-                    import re
-                    clean_address = person.direccion
-                    clean_address = re.sub(r'[A-Z]\d{4}', '', clean_address)  # Remove codes like R8332
-                    clean_address = re.sub(r'\s+', ' ', clean_address).strip()  # Clean spaces
-                    clean_address = clean_address.replace('Gral.', 'General')
-                    
-                    address = f"{clean_address}, Argentina"
-                    logger.info(f"Geocoding: {address}")
-                    
-                    response = await client.get(
-                        "https://nominatim.openstreetmap.org/search",
-                        params={"format": "json", "q": address, "limit": 1},
-                        headers={"User-Agent": "MitzvaTankApp/1.0"},
-                        timeout=10.0
+        # Geocode missing addresses using Photon (free OSM geocoder, no API key,
+        # no strict rate limit, and it falls back to the town center reliably).
+        import re, random
+        batch = addresses_to_geocode[:25]  # Limit per request to avoid timeout
+        geo_headers = {"User-Agent": "MitzvaTankApp/1.0"}
+        async with httpx.AsyncClient(headers=geo_headers, timeout=15.0) as client:
+            for person in batch:
+                lat = lng = None
+                city_level = False
+                # Clean address: remove Plus Codes (XCJV+VV4) and postal codes (R8332)
+                clean_address = person.direccion or ""
+                clean_address = re.sub(r'[A-Z0-9]{4}\+[A-Z0-9]{2,3}', '', clean_address)
+                clean_address = re.sub(r'[A-Z]\d{4}', '', clean_address)
+                clean_address = re.sub(r'\s+', ' ', clean_address).strip()
+                clean_address = clean_address.replace('Gral.', 'General')
+
+                # Try full address first, then just the town/province as a fallback
+                queries = []
+                if clean_address:
+                    queries.append(f"{clean_address}, {location_name}, Argentina")
+                    queries.append(f"{clean_address}, Argentina")
+                queries.append(f"{location_name}, Argentina")  # town center fallback
+
+                for qi, q in enumerate(queries):
+                    try:
+                        resp = await client.get(
+                            "https://photon.komoot.io/api/",
+                            params={"q": q, "limit": 1}
+                        )
+                        if resp.status_code == 200:
+                            feats = resp.json().get("features", [])
+                            if feats:
+                                coords = feats[0]["geometry"]["coordinates"]
+                                lng = float(coords[0])
+                                lat = float(coords[1])
+                                city_level = (qi == len(queries) - 1 and len(queries) > 1)
+                                break
+                    except Exception as e:
+                        logger.error(f"Geocode error '{q}': {e}")
+                    await asyncio.sleep(0.15)
+
+                if lat is not None and lng is not None:
+                    # Slightly scatter town-center fallbacks so markers don't stack
+                    if city_level:
+                        lat += random.uniform(-0.004, 0.004)
+                        lng += random.uniform(-0.004, 0.004)
+
+                    await cache_collection.update_one(
+                        {"address": person.direccion},
+                        {"$set": {"address": person.direccion, "lat": lat, "lng": lng, "updated_at": datetime.utcnow().isoformat()}},
+                        upsert=True
                     )
-                    
-                    if response.status_code == 200:
-                        data = response.json()
-                        if data and len(data) > 0:
-                            lat = float(data[0]["lat"])
-                            lng = float(data[0]["lon"])
-                            
-                            # Save to cache
-                            await cache_collection.update_one(
-                                {"address": person.direccion},
-                                {"$set": {"address": person.direccion, "lat": lat, "lng": lng, "updated_at": datetime.utcnow().isoformat()}},
-                                upsert=True
-                            )
-                            
-                            results.append({
-                                "row_index": person.row_index,
-                                "nombre": person.nombre,
-                                "direccion": person.direccion,
-                                "whatsapp": person.whatsapp,
-                                "tipo_entrega": person.tipo_entrega,
-                                "lat": lat,
-                                "lng": lng
-                            })
-                            logger.info(f"Geocoded {person.nombre}: {lat}, {lng}")
-                        else:
-                            logger.warning(f"No results for: {address}")
-                    
-                    # Respect rate limit
-                    await asyncio.sleep(1.1)
-                    
-                except Exception as e:
-                    logger.error(f"Error geocoding {person.direccion}: {e}")
-        
+                    results.append({
+                        "row_index": person.row_index,
+                        "nombre": person.nombre,
+                        "direccion": person.direccion,
+                        "whatsapp": person.whatsapp,
+                        "tipo_entrega": person.tipo_entrega,
+                        "lat": lat,
+                        "lng": lng
+                    })
+                    logger.info(f"Geocoded {person.nombre}: {lat}, {lng} (city_level={city_level})")
+                else:
+                    logger.warning(f"No geocode result for: {person.direccion}")
+
         return {
             "persons": results,
             "total": len(persons),
             "geocoded": len(results),
-            "pending": len(addresses_to_geocode) - min(10, len(addresses_to_geocode))
+            "pending": max(0, len(addresses_to_geocode) - len(batch))
         }
     
     except Exception as e:
