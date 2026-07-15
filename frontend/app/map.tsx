@@ -96,7 +96,7 @@ export default function MapScreen() {
           const person = persons.find(p => p.row_index === message.data.row_index);
           if (person) setSelectedPerson(person);
         }
-      } catch (e) {
+      } catch {
         // ignore non-JSON messages
       }
     };
