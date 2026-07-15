@@ -9,7 +9,9 @@ import {
   Alert,
   ActivityIndicator,
   KeyboardAvoidingView,
-  Platform
+  Platform,
+  Modal,
+  ScrollView,
 } from 'react-native';
 import { useRouter } from 'expo-router';
 import { Ionicons } from '@expo/vector-icons';
@@ -17,10 +19,20 @@ import { storage } from '@/src/utils/storage';
 
 const EXPO_PUBLIC_BACKEND_URL = process.env.EXPO_PUBLIC_BACKEND_URL;
 
+// List of Argentine provinces
+const ALL_PROVINCES = [
+  'Buenos Aires', 'Córdoba', 'Santa Fe', 'Mendoza', 'Tucumán',
+  'Entre Ríos', 'Salta', 'Chaco', 'Corrientes', 'Misiones',
+  'Santiago Del Estero', 'San Juan', 'Jujuy', 'Río Negro',
+  'Neuquén', 'Formosa', 'Chubut', 'San Luis', 'Catamarca',
+  'La Rioja', 'La Pampa', 'Santa Cruz', 'Tierra Del Fuego'
+];
+
 interface User {
   email: string;
   added_by: string | null;
   created_at: string | null;
+  provinces: string[];
 }
 
 export default function ManageUsersScreen() {
@@ -28,6 +40,10 @@ export default function ManageUsersScreen() {
   const [loading, setLoading] = useState(true);
   const [newEmail, setNewEmail] = useState('');
   const [adding, setAdding] = useState(false);
+  const [selectedUser, setSelectedUser] = useState<User | null>(null);
+  const [showProvincesModal, setShowProvincesModal] = useState(false);
+  const [selectedProvinces, setSelectedProvinces] = useState<string[]>([]);
+  const [savingProvinces, setSavingProvinces] = useState(false);
   const router = useRouter();
 
   useEffect(() => {
@@ -75,7 +91,10 @@ export default function ManageUsersScreen() {
           'Content-Type': 'application/json',
           'authorization': email,
         },
-        body: JSON.stringify({ email: newEmail.trim().toLowerCase() }),
+        body: JSON.stringify({ 
+          email: newEmail.trim().toLowerCase(),
+          provinces: []
+        }),
       });
 
       const data = await response.json();
@@ -134,6 +153,58 @@ export default function ManageUsersScreen() {
         },
       ]
     );
+  };
+
+  const openProvincesModal = (user: User) => {
+    setSelectedUser(user);
+    setSelectedProvinces(user.provinces || []);
+    setShowProvincesModal(true);
+  };
+
+  const toggleProvince = (province: string) => {
+    setSelectedProvinces(prev => {
+      if (prev.includes(province)) {
+        return prev.filter(p => p !== province);
+      } else {
+        return [...prev, province];
+      }
+    });
+  };
+
+  const saveProvinces = async () => {
+    if (!selectedUser) return;
+    
+    setSavingProvinces(true);
+    try {
+      const email = await storage.getItem('user_email', '');
+      
+      const response = await fetch(`${EXPO_PUBLIC_BACKEND_URL}/api/users/provinces`, {
+        method: 'PUT',
+        headers: {
+          'Content-Type': 'application/json',
+          'authorization': email,
+        },
+        body: JSON.stringify({
+          email: selectedUser.email,
+          provinces: selectedProvinces,
+        }),
+      });
+
+      const data = await response.json();
+
+      if (data.success) {
+        Alert.alert('Éxito', 'Provincias actualizadas');
+        setShowProvincesModal(false);
+        loadUsers();
+      } else {
+        Alert.alert('Error', data.message);
+      }
+    } catch (error) {
+      console.error('Error saving provinces:', error);
+      Alert.alert('Error', 'No se pudieron guardar las provincias');
+    } finally {
+      setSavingProvinces(false);
+    }
   };
 
   if (loading) {
@@ -200,23 +271,112 @@ export default function ManageUsersScreen() {
                     <Text style={styles.badgeText}>SUPER ADMIN</Text>
                   </View>
                 ) : (
-                  <Text style={styles.userMeta}>
-                    Agregado por: {item.added_by}
-                  </Text>
+                  <>
+                    <Text style={styles.userMeta}>
+                      Agregado por: {item.added_by}
+                    </Text>
+                    <View style={styles.provincesRow}>
+                      <Ionicons name="location" size={14} color="#9B59B6" />
+                      <Text style={styles.provincesText}>
+                        {item.provinces && item.provinces.length > 0 
+                          ? item.provinces.join(', ')
+                          : 'Sin provincias asignadas'}
+                      </Text>
+                    </View>
+                  </>
                 )}
               </View>
               {item.added_by !== 'System' && (
-                <TouchableOpacity
-                  onPress={() => handleRemoveUser(item.email)}
-                  style={styles.deleteButton}
-                >
-                  <Ionicons name="trash-outline" size={20} color="#E74C3C" />
-                </TouchableOpacity>
+                <View style={styles.userActions}>
+                  <TouchableOpacity
+                    onPress={() => openProvincesModal(item)}
+                    style={styles.editButton}
+                  >
+                    <Ionicons name="map-outline" size={20} color="#9B59B6" />
+                  </TouchableOpacity>
+                  <TouchableOpacity
+                    onPress={() => handleRemoveUser(item.email)}
+                    style={styles.deleteButton}
+                  >
+                    <Ionicons name="trash-outline" size={20} color="#E74C3C" />
+                  </TouchableOpacity>
+                </View>
               )}
             </View>
           )}
         />
       </View>
+
+      {/* Provinces Modal */}
+      <Modal
+        visible={showProvincesModal}
+        animationType="slide"
+        transparent={true}
+        onRequestClose={() => setShowProvincesModal(false)}
+      >
+        <View style={styles.modalOverlay}>
+          <View style={styles.modalContent}>
+            <View style={styles.modalHeader}>
+              <Text style={styles.modalTitle}>Provincias Permitidas</Text>
+              <TouchableOpacity onPress={() => setShowProvincesModal(false)}>
+                <Ionicons name="close" size={24} color="#2C3E50" />
+              </TouchableOpacity>
+            </View>
+            
+            <Text style={styles.modalSubtitle}>
+              Usuario: {selectedUser?.email}
+            </Text>
+
+            <ScrollView style={styles.provincesList}>
+              {ALL_PROVINCES.map(province => (
+                <TouchableOpacity
+                  key={province}
+                  style={[
+                    styles.provinceItem,
+                    selectedProvinces.includes(province) && styles.provinceItemSelected
+                  ]}
+                  onPress={() => toggleProvince(province)}
+                >
+                  <Ionicons 
+                    name={selectedProvinces.includes(province) ? 'checkbox' : 'square-outline'} 
+                    size={24} 
+                    color={selectedProvinces.includes(province) ? '#27AE60' : '#7F8C8D'} 
+                  />
+                  <Text style={[
+                    styles.provinceName,
+                    selectedProvinces.includes(province) && styles.provinceNameSelected
+                  ]}>
+                    {province}
+                  </Text>
+                </TouchableOpacity>
+              ))}
+            </ScrollView>
+
+            <View style={styles.modalFooter}>
+              <TouchableOpacity
+                style={styles.selectAllButton}
+                onPress={() => setSelectedProvinces(selectedProvinces.length === ALL_PROVINCES.length ? [] : [...ALL_PROVINCES])}
+              >
+                <Text style={styles.selectAllText}>
+                  {selectedProvinces.length === ALL_PROVINCES.length ? 'Deseleccionar Todo' : 'Seleccionar Todo'}
+                </Text>
+              </TouchableOpacity>
+              
+              <TouchableOpacity
+                style={[styles.saveButton, savingProvinces && styles.buttonDisabled]}
+                onPress={saveProvinces}
+                disabled={savingProvinces}
+              >
+                {savingProvinces ? (
+                  <ActivityIndicator color="#fff" size="small" />
+                ) : (
+                  <Text style={styles.saveButtonText}>Guardar</Text>
+                )}
+              </TouchableOpacity>
+            </View>
+          </View>
+        </View>
+      </Modal>
     </KeyboardAvoidingView>
   );
 }
@@ -331,6 +491,17 @@ const styles = StyleSheet.create({
     fontSize: 12,
     color: '#7F8C8D',
   },
+  provincesRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+    marginTop: 4,
+  },
+  provincesText: {
+    fontSize: 11,
+    color: '#9B59B6',
+    flex: 1,
+  },
   badge: {
     backgroundColor: '#4A90E2',
     paddingHorizontal: 8,
@@ -343,7 +514,97 @@ const styles = StyleSheet.create({
     fontWeight: 'bold',
     color: '#fff',
   },
+  userActions: {
+    flexDirection: 'row',
+    gap: 8,
+  },
+  editButton: {
+    padding: 8,
+  },
   deleteButton: {
     padding: 8,
+  },
+  modalOverlay: {
+    flex: 1,
+    backgroundColor: 'rgba(0,0,0,0.5)',
+    justifyContent: 'flex-end',
+  },
+  modalContent: {
+    backgroundColor: '#fff',
+    borderTopLeftRadius: 20,
+    borderTopRightRadius: 20,
+    maxHeight: '80%',
+  },
+  modalHeader: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+    padding: 16,
+    borderBottomWidth: 1,
+    borderBottomColor: '#E1E8ED',
+  },
+  modalTitle: {
+    fontSize: 18,
+    fontWeight: 'bold',
+    color: '#2C3E50',
+  },
+  modalSubtitle: {
+    fontSize: 14,
+    color: '#7F8C8D',
+    paddingHorizontal: 16,
+    paddingTop: 8,
+  },
+  provincesList: {
+    padding: 16,
+  },
+  provinceItem: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    padding: 12,
+    borderRadius: 8,
+    marginBottom: 8,
+    backgroundColor: '#F8F9FA',
+    gap: 12,
+  },
+  provinceItemSelected: {
+    backgroundColor: '#E8F5E9',
+  },
+  provinceName: {
+    fontSize: 15,
+    color: '#2C3E50',
+  },
+  provinceNameSelected: {
+    fontWeight: '600',
+    color: '#27AE60',
+  },
+  modalFooter: {
+    flexDirection: 'row',
+    padding: 16,
+    gap: 12,
+    borderTopWidth: 1,
+    borderTopColor: '#E1E8ED',
+  },
+  selectAllButton: {
+    flex: 1,
+    padding: 14,
+    borderRadius: 8,
+    backgroundColor: '#F8F9FA',
+    alignItems: 'center',
+  },
+  selectAllText: {
+    color: '#4A90E2',
+    fontWeight: '600',
+  },
+  saveButton: {
+    flex: 1,
+    padding: 14,
+    borderRadius: 8,
+    backgroundColor: '#27AE60',
+    alignItems: 'center',
+  },
+  saveButtonText: {
+    color: '#fff',
+    fontWeight: '600',
+    fontSize: 16,
   },
 });

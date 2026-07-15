@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useCallback } from 'react';
+import React, { useState, useEffect, useCallback, useRef } from 'react';
 import {
   View,
   Text,
@@ -8,8 +8,7 @@ import {
   Alert,
   Linking,
   Platform,
-  FlatList,
-  ScrollView,
+  Dimensions,
 } from 'react-native';
 import { useRouter, useLocalSearchParams } from 'expo-router';
 import { Ionicons } from '@expo/vector-icons';
@@ -18,6 +17,7 @@ import { storage } from '@/src/utils/storage';
 import { useTheme } from '@/src/contexts/ThemeContext';
 
 const EXPO_PUBLIC_BACKEND_URL = process.env.EXPO_PUBLIC_BACKEND_URL;
+const { height: SCREEN_HEIGHT } = Dimensions.get('window');
 
 interface Person {
   row_index: number;
@@ -26,17 +26,27 @@ interface Person {
   direccion: string;
   direccion_secundaria: string | null;
   tipo_entrega: string;
+  referencia: string;
+  observaciones: string;
+}
+
+interface GeocodedPerson extends Person {
+  lat: number;
+  lng: number;
 }
 
 export default function MapScreen() {
   const router = useRouter();
   const { location, tipo } = useLocalSearchParams<{ location: string; tipo: string }>();
   const { isDarkMode } = useTheme();
+  const webViewRef = useRef<WebView>(null);
   
   const [loading, setLoading] = useState(true);
+  const [geocoding, setGeocoding] = useState(false);
   const [allPersons, setAllPersons] = useState<Person[]>([]);
-  const [showMap, setShowMap] = useState(true);
-  const [mapUrl, setMapUrl] = useState('');
+  const [geocodedPersons, setGeocodedPersons] = useState<GeocodedPerson[]>([]);
+  const [selectedPerson, setSelectedPerson] = useState<GeocodedPerson | null>(null);
+  const [mapHtml, setMapHtml] = useState('');
 
   const tipoColors: { [key: string]: string } = {
     'Tank': '#4A90E2',
@@ -69,56 +79,161 @@ export default function MapScreen() {
       const filtered = data.filter(p => p.tipo_entrega === tipo);
       setAllPersons(filtered);
       
-      // Generate map URL with all addresses
-      generateMapUrl(filtered);
+      // Geocode addresses
+      await geocodeAddresses(filtered);
       
     } catch (error) {
       console.error('Error fetching persons:', error);
       Alert.alert('Error', 'No se pudieron cargar las personas');
-    } finally {
       setLoading(false);
     }
   }, [location, tipo]);
 
-  const generateMapUrl = (persons: Person[]) => {
-    const addresses = persons
-      .filter(p => p.direccion && p.direccion.trim())
-      .map(p => encodeURIComponent(p.direccion))
-      .slice(0, 10);
+  const geocodeAddresses = async (persons: Person[]) => {
+    setGeocoding(true);
+    const geocoded: GeocodedPerson[] = [];
     
-    if (addresses.length === 0) {
-      setMapUrl('');
+    for (const person of persons) {
+      if (!person.direccion || !person.direccion.trim()) continue;
+      
+      try {
+        const address = encodeURIComponent(person.direccion);
+        const response = await fetch(
+          `https://nominatim.openstreetmap.org/search?format=json&q=${address}&limit=1`,
+          {
+            headers: { 'User-Agent': 'MitzvaTankApp/1.0' },
+          }
+        );
+        
+        const data = await response.json();
+        
+        if (data && data.length > 0) {
+          geocoded.push({
+            ...person,
+            lat: parseFloat(data[0].lat),
+            lng: parseFloat(data[0].lon),
+          });
+        }
+        
+        // Delay for rate limiting
+        await new Promise(resolve => setTimeout(resolve, 300));
+      } catch (error) {
+        console.error(`Error geocoding ${person.nombre}:`, error);
+      }
+    }
+    
+    setGeocodedPersons(geocoded);
+    generateMapHtml(geocoded);
+    setGeocoding(false);
+    setLoading(false);
+  };
+
+  const generateMapHtml = (persons: GeocodedPerson[]) => {
+    if (persons.length === 0) {
+      setMapHtml('');
       return;
     }
 
-    // Create Google Maps embed URL with markers
-    const baseUrl = 'https://www.google.com/maps/embed/v1/directions';
-    const apiKey = 'AIzaSyBFw0Qbyq9zTFTd-tUY6dZWTgaQzuU17R8'; // Public embed API key
+    // Calculate center
+    const lats = persons.map(p => p.lat);
+    const lngs = persons.map(p => p.lng);
+    const centerLat = (Math.min(...lats) + Math.max(...lats)) / 2;
+    const centerLng = (Math.min(...lngs) + Math.max(...lngs)) / 2;
     
-    if (addresses.length === 1) {
-      // Single location - use place mode
-      setMapUrl(`https://www.google.com/maps/embed/v1/place?key=${apiKey}&q=${addresses[0]}`);
-    } else {
-      // Multiple locations - use directions
-      const origin = addresses[0];
-      const destination = addresses[addresses.length - 1];
-      const waypoints = addresses.slice(1, -1).join('|');
-      
-      let url = `${baseUrl}?key=${apiKey}&origin=${origin}&destination=${destination}`;
-      if (waypoints) {
-        url += `&waypoints=${waypoints}`;
-      }
-      setMapUrl(url);
+    const markerColor = tipoColors[tipo] || '#4A90E2';
+    
+    // Generate markers JSON
+    const markersJson = JSON.stringify(persons.map(p => ({
+      lat: p.lat,
+      lng: p.lng,
+      nombre: p.nombre,
+      direccion: p.direccion,
+      whatsapp: p.whatsapp,
+      row_index: p.row_index,
+    })));
+
+    const html = `
+<!DOCTYPE html>
+<html>
+<head>
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+  <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
+  <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+  <style>
+    * { margin: 0; padding: 0; box-sizing: border-box; }
+    html, body, #map { width: 100%; height: 100%; }
+    .custom-marker {
+      background-color: ${markerColor};
+      border: 3px solid white;
+      border-radius: 50%;
+      box-shadow: 0 2px 5px rgba(0,0,0,0.3);
     }
+  </style>
+</head>
+<body>
+  <div id="map"></div>
+  <script>
+    const markers = ${markersJson};
+    
+    const map = L.map('map', {
+      zoomControl: true,
+      attributionControl: false
+    }).setView([${centerLat}, ${centerLng}], 14);
+    
+    L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
+      maxZoom: 19,
+    }).addTo(map);
+    
+    const customIcon = L.divIcon({
+      className: 'custom-marker',
+      iconSize: [20, 20],
+      iconAnchor: [10, 10]
+    });
+    
+    markers.forEach((m, index) => {
+      const marker = L.marker([m.lat, m.lng], { icon: customIcon }).addTo(map);
+      marker.on('click', () => {
+        window.ReactNativeWebView.postMessage(JSON.stringify({
+          type: 'markerClick',
+          data: m
+        }));
+      });
+    });
+    
+    // Fit bounds if multiple markers
+    if (markers.length > 1) {
+      const bounds = L.latLngBounds(markers.map(m => [m.lat, m.lng]));
+      map.fitBounds(bounds, { padding: [30, 30] });
+    }
+  </script>
+</body>
+</html>`;
+    
+    setMapHtml(html);
   };
 
   useEffect(() => {
     fetchPersons();
   }, [fetchPersons]);
 
-  const openInMaps = (person: Person) => {
-    const address = encodeURIComponent(person.direccion);
+  const handleWebViewMessage = (event: any) => {
+    try {
+      const message = JSON.parse(event.nativeEvent.data);
+      if (message.type === 'markerClick') {
+        const person = geocodedPersons.find(p => p.row_index === message.data.row_index);
+        if (person) {
+          setSelectedPerson(person);
+        }
+      }
+    } catch (error) {
+      console.error('Error parsing webview message:', error);
+    }
+  };
+
+  const openNavigation = () => {
+    if (!selectedPerson) return;
     
+    const address = encodeURIComponent(selectedPerson.direccion);
     if (Platform.OS === 'web') {
       Linking.openURL(`https://www.google.com/maps/search/?api=1&query=${address}`);
     } else if (Platform.OS === 'ios') {
@@ -128,16 +243,11 @@ export default function MapScreen() {
     }
   };
 
-  const openAllInMaps = () => {
-    const addresses = allPersons
-      .filter(p => p.direccion && p.direccion.trim())
-      .map(p => encodeURIComponent(p.direccion))
-      .slice(0, 10);
+  const openWhatsApp = () => {
+    if (!selectedPerson || !selectedPerson.whatsapp) return;
     
-    if (addresses.length === 0) return;
-    
-    const url = `https://www.google.com/maps/dir/${addresses.join('/')}`;
-    Linking.openURL(url);
+    const phone = selectedPerson.whatsapp.replace(/\D/g, '');
+    Linking.openURL(`https://wa.me/${phone}`);
   };
 
   const dynamicStyles = {
@@ -151,11 +261,14 @@ export default function MapScreen() {
     title: {
       color: isDarkMode ? '#fff' : '#2C3E50',
     },
-    card: {
+    infoPanel: {
       backgroundColor: isDarkMode ? '#16213e' : '#fff',
     },
     text: {
       color: isDarkMode ? '#E1E8ED' : '#2C3E50',
+    },
+    subtext: {
+      color: isDarkMode ? '#95A5A6' : '#7F8C8D',
     },
   };
 
@@ -163,13 +276,21 @@ export default function MapScreen() {
     return (
       <View style={[styles.container, styles.centered, dynamicStyles.container]}>
         <ActivityIndicator size="large" color={tipoColors[tipo] || '#4A90E2'} />
-        <Text style={[styles.loadingText, dynamicStyles.text]}>Cargando...</Text>
+        <Text style={[styles.loadingText, dynamicStyles.text]}>
+          {geocoding ? 'Ubicando direcciones...' : 'Cargando...'}
+        </Text>
+        {geocoding && (
+          <Text style={[styles.loadingSubtext, dynamicStyles.subtext]}>
+            {geocodedPersons.length} de {allPersons.length}
+          </Text>
+        )}
       </View>
     );
   }
 
   return (
     <View style={[styles.container, dynamicStyles.container]}>
+      {/* Header */}
       <View style={[styles.header, dynamicStyles.header]}>
         <TouchableOpacity onPress={() => router.back()} style={styles.backButton}>
           <Ionicons name="arrow-back" size={24} color={isDarkMode ? '#fff' : '#2C3E50'} />
@@ -183,84 +304,80 @@ export default function MapScreen() {
           <Text style={[styles.title, dynamicStyles.title]}>{tipo}</Text>
         </View>
         <View style={[styles.badge, { backgroundColor: tipoColors[tipo] }]}>
-          <Text style={styles.badgeText}>{allPersons.length}</Text>
+          <Text style={styles.badgeText}>{geocodedPersons.length}</Text>
         </View>
       </View>
 
-      {/* Mini Map Section */}
-      {mapUrl && showMap && (
-        <View style={styles.mapContainer}>
-          <View style={styles.mapHeader}>
-            <Text style={[styles.mapTitle, dynamicStyles.text]}>
-              <Ionicons name="map" size={16} color={tipoColors[tipo]} /> Mapa
-            </Text>
-            <TouchableOpacity onPress={() => setShowMap(false)}>
-              <Ionicons name="close" size={20} color="#7F8C8D" />
-            </TouchableOpacity>
-          </View>
-          <WebView
-            style={styles.webView}
-            source={{ uri: mapUrl }}
-            scrollEnabled={false}
-            javaScriptEnabled={true}
-          />
-          <TouchableOpacity 
-            style={[styles.expandMapButton, { backgroundColor: tipoColors[tipo] }]}
-            onPress={openAllInMaps}
-          >
-            <Ionicons name="expand" size={16} color="#fff" />
-            <Text style={styles.expandMapText}>Abrir en Google Maps</Text>
-          </TouchableOpacity>
+      {/* Map */}
+      {mapHtml ? (
+        <WebView
+          ref={webViewRef}
+          style={styles.map}
+          source={{ html: mapHtml }}
+          onMessage={handleWebViewMessage}
+          javaScriptEnabled={true}
+          scrollEnabled={true}
+        />
+      ) : (
+        <View style={[styles.map, styles.centered]}>
+          <Ionicons name="map-outline" size={64} color="#BDC3C7" />
+          <Text style={[styles.emptyText, dynamicStyles.text]}>
+            No hay ubicaciones para mostrar
+          </Text>
         </View>
       )}
 
-      {/* Toggle map button if hidden */}
-      {!showMap && mapUrl && (
-        <TouchableOpacity 
-          style={[styles.showMapButton, { backgroundColor: tipoColors[tipo] }]}
-          onPress={() => setShowMap(true)}
-        >
-          <Ionicons name="map" size={20} color="#fff" />
-          <Text style={styles.showMapText}>Mostrar Mapa</Text>
-        </TouchableOpacity>
-      )}
-
-      {/* Person List */}
-      <FlatList
-        data={allPersons}
-        keyExtractor={(item) => item.row_index.toString()}
-        contentContainerStyle={styles.listContent}
-        renderItem={({ item, index }) => (
-          <TouchableOpacity 
-            style={[styles.listCard, dynamicStyles.card]}
-            onPress={() => openInMaps(item)}
-          >
-            <View style={[styles.listIndex, { backgroundColor: tipoColors[tipo] }]}>
-              <Text style={styles.listIndexText}>{index + 1}</Text>
-            </View>
-            <View style={styles.listInfo}>
-              <Text style={[styles.listName, dynamicStyles.text]}>{item.nombre}</Text>
-              <Text style={[styles.listAddress, { color: isDarkMode ? '#95A5A6' : '#7F8C8D' }]} numberOfLines={2}>
-                {item.direccion || 'Sin dirección'}
-              </Text>
-              {item.direccion_secundaria && (
-                <Text style={[styles.listAddressSecondary, { color: isDarkMode ? '#95A5A6' : '#7F8C8D' }]} numberOfLines={1}>
-                  {item.direccion_secundaria}
-                </Text>
-              )}
-            </View>
-            <Ionicons name="navigate" size={24} color={tipoColors[tipo]} />
-          </TouchableOpacity>
-        )}
-        ListEmptyComponent={
-          <View style={styles.emptyState}>
-            <Ionicons name="location-outline" size={64} color="#BDC3C7" />
-            <Text style={[styles.emptyText, dynamicStyles.text]}>
-              No hay personas de tipo {tipo}
+      {/* Info Panel */}
+      {selectedPerson && (
+        <View style={[styles.infoPanel, dynamicStyles.infoPanel]}>
+          <View style={styles.infoPanelHeader}>
+            <View style={styles.infoPanelDrag} />
+          </View>
+          
+          <Text style={[styles.infoAddress, dynamicStyles.subtext]} numberOfLines={2}>
+            {selectedPerson.direccion}
+          </Text>
+          
+          <View style={styles.infoNameRow}>
+            <Ionicons name="person-outline" size={20} color={tipoColors[tipo]} />
+            <Text style={[styles.infoName, { color: tipoColors[tipo] }]}>
+              {selectedPerson.nombre}
             </Text>
           </View>
-        }
-      />
+          
+          <Text style={[styles.infoIndex, dynamicStyles.subtext]}>
+            {selectedPerson.row_index}
+          </Text>
+
+          {/* Action buttons */}
+          <View style={styles.actionButtons}>
+            <TouchableOpacity style={styles.actionBtn} onPress={() => setSelectedPerson(null)}>
+              <Ionicons name="trash-outline" size={22} color="#7F8C8D" />
+            </TouchableOpacity>
+            
+            {selectedPerson.whatsapp && (
+              <TouchableOpacity style={styles.actionBtn} onPress={openWhatsApp}>
+                <Ionicons name="logo-whatsapp" size={22} color="#25D366" />
+              </TouchableOpacity>
+            )}
+            
+            <TouchableOpacity style={styles.actionBtn} onPress={openNavigation}>
+              <Ionicons name="location" size={22} color="#E74C3C" />
+            </TouchableOpacity>
+            
+            <TouchableOpacity 
+              style={styles.actionBtn}
+              onPress={() => router.push(`/person-detail?location=${encodeURIComponent(location)}&person=${encodeURIComponent(JSON.stringify(selectedPerson))}`)}
+            >
+              <Ionicons name="create-outline" size={22} color="#4A90E2" />
+            </TouchableOpacity>
+            
+            <TouchableOpacity style={styles.actionBtn} onPress={openNavigation}>
+              <Ionicons name="car" size={22} color="#2C3E50" />
+            </TouchableOpacity>
+          </View>
+        </View>
+      )}
     </View>
   );
 }
@@ -274,11 +391,16 @@ const styles = StyleSheet.create({
     alignItems: 'center',
   },
   header: {
-    padding: 16,
-    paddingTop: 60,
+    padding: 12,
+    paddingTop: 50,
     flexDirection: 'row',
     alignItems: 'center',
     borderBottomWidth: 1,
+    position: 'absolute',
+    top: 0,
+    left: 0,
+    right: 0,
+    zIndex: 100,
   },
   backButton: {
     padding: 8,
@@ -291,130 +413,86 @@ const styles = StyleSheet.create({
     marginLeft: 8,
   },
   title: {
-    fontSize: 20,
+    fontSize: 18,
     fontWeight: 'bold',
   },
   badge: {
-    paddingHorizontal: 12,
+    paddingHorizontal: 10,
     paddingVertical: 4,
     borderRadius: 12,
   },
   badgeText: {
     color: '#fff',
     fontWeight: '600',
-    fontSize: 14,
+    fontSize: 13,
+  },
+  map: {
+    flex: 1,
+    marginTop: 90,
   },
   loadingText: {
     marginTop: 16,
     fontSize: 16,
   },
-  mapContainer: {
-    height: 220,
-    margin: 16,
-    marginBottom: 8,
-    borderRadius: 12,
-    overflow: 'hidden',
-    backgroundColor: '#fff',
-    shadowColor: '#000',
-    shadowOffset: { width: 0, height: 2 },
-    shadowOpacity: 0.1,
-    shadowRadius: 4,
-    elevation: 3,
-  },
-  mapHeader: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    alignItems: 'center',
-    padding: 10,
-    backgroundColor: '#F8F9FA',
-    borderBottomWidth: 1,
-    borderBottomColor: '#E1E8ED',
-  },
-  mapTitle: {
+  loadingSubtext: {
+    marginTop: 8,
     fontSize: 14,
-    fontWeight: '600',
-  },
-  webView: {
-    flex: 1,
-  },
-  expandMapButton: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'center',
-    gap: 6,
-    padding: 10,
-  },
-  expandMapText: {
-    color: '#fff',
-    fontSize: 13,
-    fontWeight: '600',
-  },
-  showMapButton: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'center',
-    gap: 8,
-    margin: 16,
-    marginBottom: 8,
-    padding: 12,
-    borderRadius: 10,
-  },
-  showMapText: {
-    color: '#fff',
-    fontSize: 14,
-    fontWeight: '600',
-  },
-  listContent: {
-    padding: 16,
-    paddingTop: 8,
-  },
-  listCard: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    padding: 16,
-    borderRadius: 12,
-    marginBottom: 12,
-    shadowColor: '#000',
-    shadowOffset: { width: 0, height: 2 },
-    shadowOpacity: 0.1,
-    shadowRadius: 4,
-    elevation: 3,
-  },
-  listIndex: {
-    width: 32,
-    height: 32,
-    borderRadius: 16,
-    justifyContent: 'center',
-    alignItems: 'center',
-  },
-  listIndexText: {
-    color: '#fff',
-    fontWeight: 'bold',
-    fontSize: 14,
-  },
-  listInfo: {
-    flex: 1,
-    marginLeft: 12,
-  },
-  listName: {
-    fontSize: 16,
-    fontWeight: '600',
-    marginBottom: 4,
-  },
-  listAddress: {
-    fontSize: 13,
-  },
-  listAddressSecondary: {
-    fontSize: 12,
-    fontStyle: 'italic',
-    marginTop: 2,
-  },
-  emptyState: {
-    alignItems: 'center',
-    paddingVertical: 48,
   },
   emptyText: {
-    fontSize: 16,
     marginTop: 16,
+    fontSize: 16,
+  },
+  infoPanel: {
+    position: 'absolute',
+    bottom: 0,
+    left: 0,
+    right: 0,
+    padding: 16,
+    paddingBottom: 24,
+    borderTopLeftRadius: 20,
+    borderTopRightRadius: 20,
+    shadowColor: '#000',
+    shadowOffset: { width: 0, height: -4 },
+    shadowOpacity: 0.15,
+    shadowRadius: 8,
+    elevation: 10,
+  },
+  infoPanelHeader: {
+    alignItems: 'center',
+    marginBottom: 12,
+  },
+  infoPanelDrag: {
+    width: 40,
+    height: 4,
+    backgroundColor: '#BDC3C7',
+    borderRadius: 2,
+  },
+  infoAddress: {
+    fontSize: 14,
+    marginBottom: 8,
+  },
+  infoNameRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    marginBottom: 4,
+  },
+  infoName: {
+    fontSize: 16,
+    fontWeight: '600',
+  },
+  infoIndex: {
+    fontSize: 13,
+    marginBottom: 16,
+  },
+  actionButtons: {
+    flexDirection: 'row',
+    justifyContent: 'space-around',
+    borderTopWidth: 1,
+    borderTopColor: '#E1E8ED',
+    paddingTop: 12,
+  },
+  actionBtn: {
+    padding: 10,
   },
 });

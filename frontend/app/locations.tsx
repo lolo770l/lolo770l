@@ -32,6 +32,7 @@ export default function LocationsScreen() {
   const [loading, setLoading] = useState(true);
   const [userEmail, setUserEmail] = useState('');
   const [isSuperAdmin, setIsSuperAdmin] = useState(false);
+  const [allowedProvinces, setAllowedProvinces] = useState<string[]>([]);
   const router = useRouter();
   const { isDark, toggleTheme, colors } = useTheme();
 
@@ -50,6 +51,22 @@ export default function LocationsScreen() {
       setUserEmail(email);
       setIsSuperAdmin(superAdmin === 'true');
 
+      // First, get allowed provinces for this user
+      const provincesResponse = await fetch(`${EXPO_PUBLIC_BACKEND_URL}/api/users/my-provinces`, {
+        headers: { 'authorization': email },
+      });
+      
+      let userProvinces: string[] = [];
+      let isUserSuperAdmin = false;
+      
+      if (provincesResponse.ok) {
+        const provincesData = await provincesResponse.json();
+        userProvinces = provincesData.provinces || [];
+        isUserSuperAdmin = provincesData.is_super_admin || false;
+      }
+      
+      setAllowedProvinces(userProvinces);
+
       const response = await fetch(`${EXPO_PUBLIC_BACKEND_URL}/api/locations`, {
         headers: {
           'authorization': email,
@@ -66,10 +83,14 @@ export default function LocationsScreen() {
       const grouped: { [key: string]: Location[] } = {};
       data.forEach(location => {
         const province = location.province || 'Sin Provincia';
-        if (!grouped[province]) {
-          grouped[province] = [];
+        
+        // Filter by allowed provinces (unless super admin or has "*")
+        if (isUserSuperAdmin || userProvinces.includes('*') || userProvinces.includes(province) || userProvinces.length === 0) {
+          if (!grouped[province]) {
+            grouped[province] = [];
+          }
+          grouped[province].push(location);
         }
-        grouped[province].push(location);
       });
 
       // Convert to sections array

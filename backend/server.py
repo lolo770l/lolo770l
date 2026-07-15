@@ -59,11 +59,17 @@ class AuthResponse(BaseModel):
 
 class AddUserRequest(BaseModel):
     email: str
+    provinces: List[str] = []  # List of allowed provinces
 
 class UserListResponse(BaseModel):
     email: str
     added_by: Optional[str] = None
     created_at: Optional[str] = None
+    provinces: List[str] = []  # List of allowed provinces
+
+class UpdateUserProvincesRequest(BaseModel):
+    email: str
+    provinces: List[str]
 
 class LocationInfo(BaseModel):
     name: str
@@ -274,7 +280,8 @@ async def get_users(email: str = Header(None, alias="authorization")):
         result.append(UserListResponse(
             email=user.get("email"),
             added_by=user.get("added_by", "Unknown"),
-            created_at=user.get("created_at", "Unknown")
+            created_at=user.get("created_at", "Unknown"),
+            provinces=user.get("provinces", [])
         ))
     
     return result
@@ -297,14 +304,58 @@ async def add_user(
     if existing:
         return {"success": False, "message": "Este email ya está autorizado"}
     
-    # Add to database
+    # Add to database with provinces
     await db.authorized_users.insert_one({
         "email": new_email,
         "added_by": email,
-        "created_at": datetime.utcnow().isoformat()
+        "created_at": datetime.utcnow().isoformat(),
+        "provinces": user_req.provinces
     })
     
     return {"success": True, "message": f"Usuario {new_email} agregado correctamente"}
+
+@api_router.put("/users/provinces")
+async def update_user_provinces(
+    update_req: UpdateUserProvincesRequest,
+    email: str = Header(None, alias="authorization")
+):
+    """Update allowed provinces for a user (super admin only)"""
+    await verify_super_admin(email)
+    
+    user_email = update_req.email.lower().strip()
+    
+    # Cannot modify super admins
+    if user_email in SUPER_ADMIN_EMAILS:
+        return {"success": False, "message": "Los super administradores tienen acceso a todo"}
+    
+    # Update in database
+    result = await db.authorized_users.update_one(
+        {"email": user_email},
+        {"$set": {"provinces": update_req.provinces}}
+    )
+    
+    if result.modified_count > 0 or result.matched_count > 0:
+        return {"success": True, "message": f"Provincias actualizadas para {user_email}"}
+    else:
+        return {"success": False, "message": "Usuario no encontrado"}
+
+@api_router.get("/users/my-provinces")
+async def get_my_provinces(email: str = Header(None, alias="authorization")):
+    """Get provinces allowed for the current user"""
+    await verify_email(email)
+    
+    email_lower = email.lower().strip()
+    
+    # Super admins have access to all
+    if email_lower in [e.lower() for e in SUPER_ADMIN_EMAILS]:
+        return {"provinces": ["*"], "is_super_admin": True}
+    
+    # Get user provinces from database
+    user = await db.authorized_users.find_one({"email": email_lower})
+    if user:
+        return {"provinces": user.get("provinces", []), "is_super_admin": False}
+    
+    return {"provinces": [], "is_super_admin": False}
 
 @api_router.delete("/users/{user_email}")
 async def remove_user(
