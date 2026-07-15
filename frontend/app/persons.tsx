@@ -430,7 +430,7 @@ export default function PersonsScreen() {
       {/* Bottom Navigation Bar */}
       <View style={styles.bottomNav}>
         <TouchableOpacity style={[styles.navButton, styles.navButtonActive]}>
-          <Ionicons name="list" size={24} color="#4A90E2" />
+          <Ionicons name="list" size={22} color="#4A90E2" />
           <Text style={[styles.navButtonText, styles.navButtonTextActive]}>Lista</Text>
         </TouchableOpacity>
         
@@ -438,7 +438,7 @@ export default function PersonsScreen() {
           style={styles.navButton}
           onPress={() => router.push(`/map?location=${encodeURIComponent(location)}&tipo=Tank`)}
         >
-          <Ionicons name="car" size={24} color="#7F8C8D" />
+          <Ionicons name="car" size={22} color="#7F8C8D" />
           <Text style={styles.navButtonText}>Tank</Text>
           <View style={[styles.navBadge, { backgroundColor: '#4A90E2' }]}>
             <Text style={styles.navBadgeText}>
@@ -451,7 +451,7 @@ export default function PersonsScreen() {
           style={styles.navButton}
           onPress={() => router.push(`/map?location=${encodeURIComponent(location)}&tipo=Caminando`)}
         >
-          <Ionicons name="walk" size={24} color="#7F8C8D" />
+          <Ionicons name="walk" size={22} color="#7F8C8D" />
           <Text style={styles.navButtonText}>Caminando</Text>
           <View style={[styles.navBadge, { backgroundColor: '#27AE60' }]}>
             <Text style={styles.navBadgeText}>
@@ -464,13 +464,21 @@ export default function PersonsScreen() {
           style={styles.navButton}
           onPress={() => router.push(`/map?location=${encodeURIComponent(location)}&tipo=Pendiente`)}
         >
-          <Ionicons name="time" size={24} color="#7F8C8D" />
+          <Ionicons name="time" size={22} color="#7F8C8D" />
           <Text style={styles.navButtonText}>Pendiente</Text>
           <View style={[styles.navBadge, { backgroundColor: '#F39C12' }]}>
             <Text style={styles.navBadgeText}>
               {persons.filter(p => p.tipo_entrega.toLowerCase().includes('pendiente')).length}
             </Text>
           </View>
+        </TouchableOpacity>
+
+        <TouchableOpacity 
+          style={styles.navButton}
+          onPress={() => router.push(`/ex?location=${encodeURIComponent(location)}`)}
+        >
+          <Ionicons name="people" size={22} color="#7F8C8D" />
+          <Text style={styles.navButtonText}>Ex</Text>
         </TouchableOpacity>
       </View>
     </View>

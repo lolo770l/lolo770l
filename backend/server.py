@@ -102,6 +102,14 @@ class UpdateTipoEntrega(BaseModel):
     row_index: int
     tipo_entrega: str
 
+class ExPersonData(BaseModel):
+    row_index: int
+    nombre: str
+    info: Optional[str] = None
+    telefono: Optional[str] = None
+    direccion: Optional[str] = None
+    observaciones: Optional[str] = None
+
 class AddPersonRequest(BaseModel):
     nombre: str
     whatsapp: str
@@ -440,6 +448,88 @@ async def get_persons(location_name: str, email: str = Header(None, alias="autho
     
     except Exception as e:
         logger.error(f"Error fetching persons: {str(e)}")
+        raise HTTPException(status_code=500, detail=str(e))
+
+@api_router.get("/ex/{location_name}", response_model=List[ExPersonData])
+async def get_ex_persons(location_name: str, email: str = Header(None, alias="authorization")):
+    """Get all persons from the 'ex' sheet (second sheet) of a location"""
+    await verify_email(email)
+    
+    if location_name not in LOCATIONS:
+        raise HTTPException(status_code=404, detail="Location not found")
+    
+    try:
+        def get_ex_sheet_data():
+            spreadsheet = gc.open_by_key(LOCATIONS[location_name])
+            # Get the second sheet (index 1) or sheet named 'ex'
+            try:
+                ex_sheet = spreadsheet.worksheet('ex')
+            except gspread.exceptions.WorksheetNotFound:
+                # Try to get by index
+                worksheets = spreadsheet.worksheets()
+                if len(worksheets) > 1:
+                    ex_sheet = worksheets[1]
+                else:
+                    return []
+            
+            return safe_sheet_operation(ex_sheet.get_all_values)
+        
+        all_values = await asyncio.to_thread(get_ex_sheet_data)
+        
+        if not all_values or len(all_values) < 2:
+            return []
+        
+        headers = all_values[0]
+        logger.info(f"Ex sheet headers: {headers}")
+        
+        # Find column indices dynamically
+        cols = {}
+        for i, header in enumerate(headers):
+            header_lower = str(header).lower().strip()
+            if 'nombre' in header_lower:
+                cols['nombre'] = i
+            elif 'telefono' in header_lower or 'tel' in header_lower or 'whatsapp' in header_lower:
+                cols['telefono'] = i
+            elif 'direccion' in header_lower:
+                cols['direccion'] = i
+            elif 'observacion' in header_lower or 'info' in header_lower or 'nota' in header_lower:
+                cols['observaciones'] = i
+        
+        # Set defaults
+        if 'nombre' not in cols:
+            cols['nombre'] = 0
+        
+        ex_persons = []
+        for idx, row in enumerate(all_values[1:], start=2):
+            if not row or len(row) == 0:
+                continue
+            
+            # Get nombre - skip if empty
+            nombre = row[cols['nombre']] if len(row) > cols['nombre'] else ''
+            if not nombre.strip():
+                continue
+            
+            # Build info string from all available columns
+            info_parts = []
+            for i, value in enumerate(row):
+                if i != cols['nombre'] and value and value.strip():
+                    header_name = headers[i] if i < len(headers) else f'Col{i}'
+                    info_parts.append(f"{header_name}: {value}")
+            
+            ex_person = ExPersonData(
+                row_index=idx,
+                nombre=nombre,
+                info=" | ".join(info_parts) if info_parts else None,
+                telefono=row[cols.get('telefono', -1)] if 'telefono' in cols and len(row) > cols['telefono'] else None,
+                direccion=row[cols.get('direccion', -1)] if 'direccion' in cols and len(row) > cols['direccion'] else None,
+                observaciones=row[cols.get('observaciones', -1)] if 'observaciones' in cols and len(row) > cols['observaciones'] else None,
+            )
+            ex_persons.append(ex_person)
+        
+        return ex_persons
+    
+    except Exception as e:
+        logger.error(f"Error fetching ex persons: {str(e)}")
         raise HTTPException(status_code=500, detail=str(e))
 
 @api_router.post("/persons/{location_name}/after-visit")

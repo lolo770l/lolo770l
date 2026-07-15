@@ -9,9 +9,11 @@ import {
   Linking,
   Platform,
   FlatList,
+  ScrollView,
 } from 'react-native';
 import { useRouter, useLocalSearchParams } from 'expo-router';
 import { Ionicons } from '@expo/vector-icons';
+import { WebView } from 'react-native-webview';
 import { storage } from '@/src/utils/storage';
 import { useTheme } from '@/src/contexts/ThemeContext';
 
@@ -33,6 +35,8 @@ export default function MapScreen() {
   
   const [loading, setLoading] = useState(true);
   const [allPersons, setAllPersons] = useState<Person[]>([]);
+  const [showMap, setShowMap] = useState(true);
+  const [mapUrl, setMapUrl] = useState('');
 
   const tipoColors: { [key: string]: string } = {
     'Tank': '#4A90E2',
@@ -65,6 +69,9 @@ export default function MapScreen() {
       const filtered = data.filter(p => p.tipo_entrega === tipo);
       setAllPersons(filtered);
       
+      // Generate map URL with all addresses
+      generateMapUrl(filtered);
+      
     } catch (error) {
       console.error('Error fetching persons:', error);
       Alert.alert('Error', 'No se pudieron cargar las personas');
@@ -72,6 +79,38 @@ export default function MapScreen() {
       setLoading(false);
     }
   }, [location, tipo]);
+
+  const generateMapUrl = (persons: Person[]) => {
+    const addresses = persons
+      .filter(p => p.direccion && p.direccion.trim())
+      .map(p => encodeURIComponent(p.direccion))
+      .slice(0, 10);
+    
+    if (addresses.length === 0) {
+      setMapUrl('');
+      return;
+    }
+
+    // Create Google Maps embed URL with markers
+    const baseUrl = 'https://www.google.com/maps/embed/v1/directions';
+    const apiKey = 'AIzaSyBFw0Qbyq9zTFTd-tUY6dZWTgaQzuU17R8'; // Public embed API key
+    
+    if (addresses.length === 1) {
+      // Single location - use place mode
+      setMapUrl(`https://www.google.com/maps/embed/v1/place?key=${apiKey}&q=${addresses[0]}`);
+    } else {
+      // Multiple locations - use directions
+      const origin = addresses[0];
+      const destination = addresses[addresses.length - 1];
+      const waypoints = addresses.slice(1, -1).join('|');
+      
+      let url = `${baseUrl}?key=${apiKey}&origin=${origin}&destination=${destination}`;
+      if (waypoints) {
+        url += `&waypoints=${waypoints}`;
+      }
+      setMapUrl(url);
+    }
+  };
 
   useEffect(() => {
     fetchPersons();
@@ -90,11 +129,10 @@ export default function MapScreen() {
   };
 
   const openAllInMaps = () => {
-    // Open Google Maps with all addresses as waypoints
     const addresses = allPersons
       .filter(p => p.direccion && p.direccion.trim())
       .map(p => encodeURIComponent(p.direccion))
-      .slice(0, 10); // Limit to 10 for URL length
+      .slice(0, 10);
     
     if (addresses.length === 0) return;
     
@@ -149,19 +187,45 @@ export default function MapScreen() {
         </View>
       </View>
 
-      {/* Open all in maps button */}
-      {allPersons.length > 0 && (
+      {/* Mini Map Section */}
+      {mapUrl && showMap && (
+        <View style={styles.mapContainer}>
+          <View style={styles.mapHeader}>
+            <Text style={[styles.mapTitle, dynamicStyles.text]}>
+              <Ionicons name="map" size={16} color={tipoColors[tipo]} /> Mapa
+            </Text>
+            <TouchableOpacity onPress={() => setShowMap(false)}>
+              <Ionicons name="close" size={20} color="#7F8C8D" />
+            </TouchableOpacity>
+          </View>
+          <WebView
+            style={styles.webView}
+            source={{ uri: mapUrl }}
+            scrollEnabled={false}
+            javaScriptEnabled={true}
+          />
+          <TouchableOpacity 
+            style={[styles.expandMapButton, { backgroundColor: tipoColors[tipo] }]}
+            onPress={openAllInMaps}
+          >
+            <Ionicons name="expand" size={16} color="#fff" />
+            <Text style={styles.expandMapText}>Abrir en Google Maps</Text>
+          </TouchableOpacity>
+        </View>
+      )}
+
+      {/* Toggle map button if hidden */}
+      {!showMap && mapUrl && (
         <TouchableOpacity 
-          style={[styles.openAllButton, { backgroundColor: tipoColors[tipo] }]}
-          onPress={openAllInMaps}
+          style={[styles.showMapButton, { backgroundColor: tipoColors[tipo] }]}
+          onPress={() => setShowMap(true)}
         >
-          <Ionicons name="navigate" size={20} color="#fff" />
-          <Text style={styles.openAllButtonText}>
-            Abrir todas en Google Maps
-          </Text>
+          <Ionicons name="map" size={20} color="#fff" />
+          <Text style={styles.showMapText}>Mostrar Mapa</Text>
         </TouchableOpacity>
       )}
 
+      {/* Person List */}
       <FlatList
         data={allPersons}
         keyExtractor={(item) => item.row_index.toString()}
@@ -183,9 +247,6 @@ export default function MapScreen() {
                 <Text style={[styles.listAddressSecondary, { color: isDarkMode ? '#95A5A6' : '#7F8C8D' }]} numberOfLines={1}>
                   {item.direccion_secundaria}
                 </Text>
-              )}
-              {item.whatsapp && (
-                <Text style={styles.listPhone}>{item.whatsapp}</Text>
               )}
             </View>
             <Ionicons name="navigate" size={24} color={tipoColors[tipo]} />
@@ -247,23 +308,65 @@ const styles = StyleSheet.create({
     marginTop: 16,
     fontSize: 16,
   },
-  openAllButton: {
+  mapContainer: {
+    height: 220,
+    margin: 16,
+    marginBottom: 8,
+    borderRadius: 12,
+    overflow: 'hidden',
+    backgroundColor: '#fff',
+    shadowColor: '#000',
+    shadowOffset: { width: 0, height: 2 },
+    shadowOpacity: 0.1,
+    shadowRadius: 4,
+    elevation: 3,
+  },
+  mapHeader: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+    padding: 10,
+    backgroundColor: '#F8F9FA',
+    borderBottomWidth: 1,
+    borderBottomColor: '#E1E8ED',
+  },
+  mapTitle: {
+    fontSize: 14,
+    fontWeight: '600',
+  },
+  webView: {
+    flex: 1,
+  },
+  expandMapButton: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 6,
+    padding: 10,
+  },
+  expandMapText: {
+    color: '#fff',
+    fontSize: 13,
+    fontWeight: '600',
+  },
+  showMapButton: {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',
     gap: 8,
     margin: 16,
-    padding: 14,
+    marginBottom: 8,
+    padding: 12,
     borderRadius: 10,
   },
-  openAllButtonText: {
+  showMapText: {
     color: '#fff',
-    fontSize: 16,
+    fontSize: 14,
     fontWeight: '600',
   },
   listContent: {
     padding: 16,
-    paddingTop: 0,
+    paddingTop: 8,
   },
   listCard: {
     flexDirection: 'row',
@@ -305,11 +408,6 @@ const styles = StyleSheet.create({
     fontSize: 12,
     fontStyle: 'italic',
     marginTop: 2,
-  },
-  listPhone: {
-    fontSize: 12,
-    color: '#4A90E2',
-    marginTop: 4,
   },
   emptyState: {
     alignItems: 'center',
