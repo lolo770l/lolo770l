@@ -139,8 +139,7 @@ export default function LocationsScreen() {
     <View style={[styles.container, { backgroundColor: colors.background }]}>
       <View style={[styles.header, { backgroundColor: colors.card, borderBottomColor: colors.border }]}>
         <View style={styles.headerLeft}>
-          <Text style={[styles.title, { color: colors.text }]}>Localidades</Text>
-          <Text style={[styles.userEmail, { color: colors.textSecondary }]}>{userEmail}</Text>
+          <Text style={[styles.title, { color: colors.text }]}>Ubicaciones</Text>
         </View>
         <View style={styles.headerRight}>
           <View style={styles.themeToggle}>

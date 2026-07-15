@@ -8,7 +8,7 @@ import {
   Alert,
   Linking,
   Platform,
-  Dimensions,
+  FlatList,
 } from 'react-native';
 import { useRouter, useLocalSearchParams } from 'expo-router';
 import { Ionicons } from '@expo/vector-icons';
@@ -17,7 +17,6 @@ import { storage } from '@/src/utils/storage';
 import { useTheme } from '@/src/contexts/ThemeContext';
 
 const EXPO_PUBLIC_BACKEND_URL = process.env.EXPO_PUBLIC_BACKEND_URL;
-const { height: SCREEN_HEIGHT } = Dimensions.get('window');
 
 interface Person {
   row_index: number;
@@ -30,11 +29,6 @@ interface Person {
   observaciones: string;
 }
 
-interface GeocodedPerson extends Person {
-  lat: number;
-  lng: number;
-}
-
 export default function MapScreen() {
   const router = useRouter();
   const { location, tipo } = useLocalSearchParams<{ location: string; tipo: string }>();
@@ -42,11 +36,9 @@ export default function MapScreen() {
   const webViewRef = useRef<WebView>(null);
   
   const [loading, setLoading] = useState(true);
-  const [geocoding, setGeocoding] = useState(false);
   const [allPersons, setAllPersons] = useState<Person[]>([]);
-  const [geocodedPersons, setGeocodedPersons] = useState<GeocodedPerson[]>([]);
-  const [selectedPerson, setSelectedPerson] = useState<GeocodedPerson | null>(null);
-  const [mapHtml, setMapHtml] = useState('');
+  const [selectedPerson, setSelectedPerson] = useState<Person | null>(null);
+  const [mapReady, setMapReady] = useState(false);
 
   const tipoColors: { [key: string]: string } = {
     'Tank': '#4A90E2',
@@ -78,9 +70,7 @@ export default function MapScreen() {
       // Filter by tipo
       const filtered = data.filter(p => p.tipo_entrega === tipo);
       setAllPersons(filtered);
-      
-      // Geocode addresses
-      await geocodeAddresses(filtered);
+      setLoading(false);
       
     } catch (error) {
       console.error('Error fetching persons:', error);
@@ -89,141 +79,186 @@ export default function MapScreen() {
     }
   }, [location, tipo]);
 
-  const geocodeAddresses = async (persons: Person[]) => {
-    setGeocoding(true);
-    const geocoded: GeocodedPerson[] = [];
-    
-    for (const person of persons) {
-      if (!person.direccion || !person.direccion.trim()) continue;
-      
-      try {
-        const address = encodeURIComponent(person.direccion);
-        const response = await fetch(
-          `https://nominatim.openstreetmap.org/search?format=json&q=${address}&limit=1`,
-          {
-            headers: { 'User-Agent': 'MitzvaTankApp/1.0' },
-          }
-        );
-        
-        const data = await response.json();
-        
-        if (data && data.length > 0) {
-          geocoded.push({
-            ...person,
-            lat: parseFloat(data[0].lat),
-            lng: parseFloat(data[0].lon),
-          });
-        }
-        
-        // Delay for rate limiting
-        await new Promise(resolve => setTimeout(resolve, 300));
-      } catch (error) {
-        console.error(`Error geocoding ${person.nombre}:`, error);
-      }
-    }
-    
-    setGeocodedPersons(geocoded);
-    generateMapHtml(geocoded);
-    setGeocoding(false);
-    setLoading(false);
-  };
+  useEffect(() => {
+    fetchPersons();
+  }, [fetchPersons]);
 
-  const generateMapHtml = (persons: GeocodedPerson[]) => {
-    if (persons.length === 0) {
-      setMapHtml('');
-      return;
-    }
-
-    // Calculate center
-    const lats = persons.map(p => p.lat);
-    const lngs = persons.map(p => p.lng);
-    const centerLat = (Math.min(...lats) + Math.max(...lats)) / 2;
-    const centerLng = (Math.min(...lngs) + Math.max(...lngs)) / 2;
-    
+  const generateMapHtml = () => {
     const markerColor = tipoColors[tipo] || '#4A90E2';
+    const colorHex = markerColor.replace('#', '');
     
-    // Generate markers JSON
-    const markersJson = JSON.stringify(persons.map(p => ({
-      lat: p.lat,
-      lng: p.lng,
+    // Create markers data
+    const markersData = allPersons.map((p, index) => ({
+      index: index + 1,
       nombre: p.nombre,
-      direccion: p.direccion,
-      whatsapp: p.whatsapp,
+      direccion: p.direccion || 'Sin dirección',
+      whatsapp: p.whatsapp || '',
       row_index: p.row_index,
-    })));
+    }));
 
-    const html = `
+    // Default center (Argentina)
+    const defaultCenter = { lat: -38.9516, lng: -68.0591 };
+
+    return `
 <!DOCTYPE html>
 <html>
 <head>
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
-  <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
-  <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
   <style>
     * { margin: 0; padding: 0; box-sizing: border-box; }
-    html, body, #map { width: 100%; height: 100%; }
-    .custom-marker {
-      background-color: ${markerColor};
-      border: 3px solid white;
+    html, body { width: 100%; height: 100%; font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif; }
+    #map { width: 100%; height: 100%; }
+    .loading { 
+      display: flex; 
+      justify-content: center; 
+      align-items: center; 
+      height: 100%; 
+      font-size: 16px; 
+      color: #666;
+      flex-direction: column;
+      gap: 12px;
+    }
+    .spinner {
+      width: 40px;
+      height: 40px;
+      border: 4px solid #f3f3f3;
+      border-top: 4px solid ${markerColor};
       border-radius: 50%;
-      box-shadow: 0 2px 5px rgba(0,0,0,0.3);
+      animation: spin 1s linear infinite;
+    }
+    @keyframes spin {
+      0% { transform: rotate(0deg); }
+      100% { transform: rotate(360deg); }
+    }
+    .gm-style-iw { max-width: 250px !important; }
+    .info-window { padding: 8px; }
+    .info-window h3 { margin: 0 0 4px 0; font-size: 14px; color: ${markerColor}; }
+    .info-window p { margin: 0; font-size: 12px; color: #666; }
+    .info-window .index { 
+      display: inline-block;
+      background: ${markerColor};
+      color: white;
+      width: 20px;
+      height: 20px;
+      border-radius: 50%;
+      text-align: center;
+      line-height: 20px;
+      font-size: 11px;
+      margin-right: 6px;
     }
   </style>
 </head>
 <body>
-  <div id="map"></div>
+  <div id="map">
+    <div class="loading">
+      <div class="spinner"></div>
+      <span>Cargando mapa...</span>
+    </div>
+  </div>
+  
   <script>
-    const markers = ${markersJson};
+    const markersData = ${JSON.stringify(markersData)};
+    const defaultCenter = ${JSON.stringify(defaultCenter)};
+    const markerColor = '${markerColor}';
     
-    const map = L.map('map', {
-      zoomControl: true,
-      attributionControl: false
-    }).setView([${centerLat}, ${centerLng}], 14);
-    
-    L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
-      maxZoom: 19,
-    }).addTo(map);
-    
-    const customIcon = L.divIcon({
-      className: 'custom-marker',
-      iconSize: [20, 20],
-      iconAnchor: [10, 10]
-    });
-    
-    markers.forEach((m, index) => {
-      const marker = L.marker([m.lat, m.lng], { icon: customIcon }).addTo(map);
-      marker.on('click', () => {
-        window.ReactNativeWebView.postMessage(JSON.stringify({
-          type: 'markerClick',
-          data: m
-        }));
+    function initMap() {
+      const map = new google.maps.Map(document.getElementById('map'), {
+        zoom: 13,
+        center: defaultCenter,
+        mapTypeControl: false,
+        streetViewControl: false,
+        fullscreenControl: false,
       });
-    });
+      
+      const bounds = new google.maps.LatLngBounds();
+      const geocoder = new google.maps.Geocoder();
+      let markersProcessed = 0;
+      
+      markersData.forEach((data, index) => {
+        if (!data.direccion || data.direccion === 'Sin dirección') {
+          markersProcessed++;
+          return;
+        }
+        
+        // Add delay to avoid rate limiting
+        setTimeout(() => {
+          geocoder.geocode({ address: data.direccion }, (results, status) => {
+            markersProcessed++;
+            
+            if (status === 'OK' && results[0]) {
+              const position = results[0].geometry.location;
+              
+              const marker = new google.maps.Marker({
+                map: map,
+                position: position,
+                title: data.nombre,
+                label: {
+                  text: String(data.index),
+                  color: 'white',
+                  fontSize: '11px',
+                  fontWeight: 'bold'
+                },
+                icon: {
+                  path: google.maps.SymbolPath.CIRCLE,
+                  fillColor: markerColor,
+                  fillOpacity: 1,
+                  strokeColor: 'white',
+                  strokeWeight: 2,
+                  scale: 15,
+                }
+              });
+              
+              bounds.extend(position);
+              
+              marker.addListener('click', () => {
+                window.ReactNativeWebView.postMessage(JSON.stringify({
+                  type: 'markerClick',
+                  data: data
+                }));
+              });
+              
+              // Fit bounds after all markers
+              if (markersProcessed === markersData.length) {
+                if (!bounds.isEmpty()) {
+                  map.fitBounds(bounds, { padding: 50 });
+                }
+              }
+            }
+          });
+        }, index * 200); // 200ms delay between each geocode
+      });
+      
+      // If no markers, still notify ready
+      if (markersData.length === 0) {
+        window.ReactNativeWebView.postMessage(JSON.stringify({ type: 'mapReady' }));
+      }
+    }
     
-    // Fit bounds if multiple markers
-    if (markers.length > 1) {
-      const bounds = L.latLngBounds(markers.map(m => [m.lat, m.lng]));
-      map.fitBounds(bounds, { padding: [30, 30] });
+    // Error handler
+    function handleError() {
+      document.getElementById('map').innerHTML = '<div class="loading">Error al cargar el mapa</div>';
     }
   </script>
+  <script 
+    src="https://maps.googleapis.com/maps/api/js?key=AIzaSyBFw0Qbyq9zTFTd-tUY6dZWTgaQzuU17R8&callback=initMap" 
+    async 
+    defer
+    onerror="handleError()"
+  ></script>
 </body>
 </html>`;
-    
-    setMapHtml(html);
   };
-
-  useEffect(() => {
-    fetchPersons();
-  }, [fetchPersons]);
 
   const handleWebViewMessage = (event: any) => {
     try {
       const message = JSON.parse(event.nativeEvent.data);
       if (message.type === 'markerClick') {
-        const person = geocodedPersons.find(p => p.row_index === message.data.row_index);
+        const person = allPersons.find(p => p.row_index === message.data.row_index);
         if (person) {
           setSelectedPerson(person);
         }
+      } else if (message.type === 'mapReady') {
+        setMapReady(true);
       }
     } catch (error) {
       console.error('Error parsing webview message:', error);
@@ -248,6 +283,11 @@ export default function MapScreen() {
     
     const phone = selectedPerson.whatsapp.replace(/\D/g, '');
     Linking.openURL(`https://wa.me/${phone}`);
+  };
+
+  const goToPersonDetail = () => {
+    if (!selectedPerson) return;
+    router.push(`/person-detail?location=${encodeURIComponent(location)}&person=${encodeURIComponent(JSON.stringify(selectedPerson))}`);
   };
 
   const dynamicStyles = {
@@ -276,14 +316,7 @@ export default function MapScreen() {
     return (
       <View style={[styles.container, styles.centered, dynamicStyles.container]}>
         <ActivityIndicator size="large" color={tipoColors[tipo] || '#4A90E2'} />
-        <Text style={[styles.loadingText, dynamicStyles.text]}>
-          {geocoding ? 'Ubicando direcciones...' : 'Cargando...'}
-        </Text>
-        {geocoding && (
-          <Text style={[styles.loadingSubtext, dynamicStyles.subtext]}>
-            {geocodedPersons.length} de {allPersons.length}
-          </Text>
-        )}
+        <Text style={[styles.loadingText, dynamicStyles.text]}>Cargando...</Text>
       </View>
     );
   }
@@ -304,25 +337,27 @@ export default function MapScreen() {
           <Text style={[styles.title, dynamicStyles.title]}>{tipo}</Text>
         </View>
         <View style={[styles.badge, { backgroundColor: tipoColors[tipo] }]}>
-          <Text style={styles.badgeText}>{geocodedPersons.length}</Text>
+          <Text style={styles.badgeText}>{allPersons.length}</Text>
         </View>
       </View>
 
       {/* Map */}
-      {mapHtml ? (
+      {allPersons.length > 0 ? (
         <WebView
           ref={webViewRef}
           style={styles.map}
-          source={{ html: mapHtml }}
+          source={{ html: generateMapHtml() }}
           onMessage={handleWebViewMessage}
           javaScriptEnabled={true}
+          domStorageEnabled={true}
           scrollEnabled={true}
+          onError={(e) => console.error('WebView error:', e)}
         />
       ) : (
         <View style={[styles.map, styles.centered]}>
           <Ionicons name="map-outline" size={64} color="#BDC3C7" />
           <Text style={[styles.emptyText, dynamicStyles.text]}>
-            No hay ubicaciones para mostrar
+            No hay personas de tipo {tipo}
           </Text>
         </View>
       )}
@@ -346,34 +381,31 @@ export default function MapScreen() {
           </View>
           
           <Text style={[styles.infoIndex, dynamicStyles.subtext]}>
-            {selectedPerson.row_index}
+            #{selectedPerson.row_index}
           </Text>
 
           {/* Action buttons */}
           <View style={styles.actionButtons}>
             <TouchableOpacity style={styles.actionBtn} onPress={() => setSelectedPerson(null)}>
-              <Ionicons name="trash-outline" size={22} color="#7F8C8D" />
+              <Ionicons name="close-circle-outline" size={26} color="#95A5A6" />
             </TouchableOpacity>
             
             {selectedPerson.whatsapp && (
               <TouchableOpacity style={styles.actionBtn} onPress={openWhatsApp}>
-                <Ionicons name="logo-whatsapp" size={22} color="#25D366" />
+                <Ionicons name="logo-whatsapp" size={26} color="#25D366" />
               </TouchableOpacity>
             )}
             
             <TouchableOpacity style={styles.actionBtn} onPress={openNavigation}>
-              <Ionicons name="location" size={22} color="#E74C3C" />
+              <Ionicons name="navigate" size={26} color="#E74C3C" />
             </TouchableOpacity>
             
-            <TouchableOpacity 
-              style={styles.actionBtn}
-              onPress={() => router.push(`/person-detail?location=${encodeURIComponent(location)}&person=${encodeURIComponent(JSON.stringify(selectedPerson))}`)}
-            >
-              <Ionicons name="create-outline" size={22} color="#4A90E2" />
+            <TouchableOpacity style={styles.actionBtn} onPress={goToPersonDetail}>
+              <Ionicons name="create-outline" size={26} color="#4A90E2" />
             </TouchableOpacity>
             
             <TouchableOpacity style={styles.actionBtn} onPress={openNavigation}>
-              <Ionicons name="car" size={22} color="#2C3E50" />
+              <Ionicons name="car" size={26} color="#2C3E50" />
             </TouchableOpacity>
           </View>
         </View>
@@ -401,6 +433,7 @@ const styles = StyleSheet.create({
     left: 0,
     right: 0,
     zIndex: 100,
+    backgroundColor: 'rgba(255,255,255,0.95)',
   },
   backButton: {
     padding: 8,
@@ -428,15 +461,11 @@ const styles = StyleSheet.create({
   },
   map: {
     flex: 1,
-    marginTop: 90,
+    marginTop: 85,
   },
   loadingText: {
     marginTop: 16,
     fontSize: 16,
-  },
-  loadingSubtext: {
-    marginTop: 8,
-    fontSize: 14,
   },
   emptyText: {
     marginTop: 16,
@@ -448,7 +477,7 @@ const styles = StyleSheet.create({
     left: 0,
     right: 0,
     padding: 16,
-    paddingBottom: 24,
+    paddingBottom: 30,
     borderTopLeftRadius: 20,
     borderTopRightRadius: 20,
     shadowColor: '#000',
@@ -478,7 +507,7 @@ const styles = StyleSheet.create({
     marginBottom: 4,
   },
   infoName: {
-    fontSize: 16,
+    fontSize: 17,
     fontWeight: '600',
   },
   infoIndex: {
@@ -490,7 +519,7 @@ const styles = StyleSheet.create({
     justifyContent: 'space-around',
     borderTopWidth: 1,
     borderTopColor: '#E1E8ED',
-    paddingTop: 12,
+    paddingTop: 14,
   },
   actionBtn: {
     padding: 10,
