@@ -12,6 +12,7 @@ from oauth2client.service_account import ServiceAccountCredentials
 from tenacity import retry, stop_after_attempt, wait_exponential, retry_if_exception_type
 import asyncio
 from datetime import datetime
+import httpx
 
 ROOT_DIR = Path(__file__).parent
 load_dotenv(ROOT_DIR / '.env')
@@ -499,6 +500,117 @@ async def get_persons(location_name: str, email: str = Header(None, alias="autho
     
     except Exception as e:
         logger.error(f"Error fetching persons: {str(e)}")
+        raise HTTPException(status_code=500, detail=str(e))
+
+@api_router.get("/persons/{location_name}/coordinates")
+async def get_persons_with_coordinates(
+    location_name: str, 
+    tipo: str = None,
+    email: str = Header(None, alias="authorization")
+):
+    """Get persons with geocoded coordinates (cached in MongoDB)"""
+    await verify_email(email)
+    
+    if location_name not in LOCATIONS:
+        raise HTTPException(status_code=404, detail="Location not found")
+    
+    try:
+        # First get persons from Google Sheets
+        persons = await get_persons(location_name, email)
+        
+        # Filter by tipo if specified
+        if tipo:
+            tipo_lower = tipo.lower().strip()
+            persons = [p for p in persons if p.tipo_entrega.lower().strip() == tipo_lower]
+        
+        # Get cached coordinates from MongoDB
+        cache_collection = db.geocode_cache
+        
+        results = []
+        addresses_to_geocode = []
+        
+        for person in persons:
+            if not person.direccion or not person.direccion.strip():
+                continue
+            
+            # Check cache
+            cached = await cache_collection.find_one({"address": person.direccion})
+            
+            if cached and cached.get("lat") and cached.get("lng"):
+                results.append({
+                    "row_index": person.row_index,
+                    "nombre": person.nombre,
+                    "direccion": person.direccion,
+                    "whatsapp": person.whatsapp,
+                    "tipo_entrega": person.tipo_entrega,
+                    "lat": cached["lat"],
+                    "lng": cached["lng"]
+                })
+            else:
+                addresses_to_geocode.append(person)
+        
+        # Geocode missing addresses (limit to avoid timeout)
+        async with httpx.AsyncClient() as client:
+            for person in addresses_to_geocode[:10]:  # Limit per request
+                try:
+                    # Clean address: remove postal codes like R8332
+                    import re
+                    clean_address = person.direccion
+                    clean_address = re.sub(r'[A-Z]\d{4}', '', clean_address)  # Remove codes like R8332
+                    clean_address = re.sub(r'\s+', ' ', clean_address).strip()  # Clean spaces
+                    clean_address = clean_address.replace('Gral.', 'General')
+                    
+                    address = f"{clean_address}, Argentina"
+                    logger.info(f"Geocoding: {address}")
+                    
+                    response = await client.get(
+                        "https://nominatim.openstreetmap.org/search",
+                        params={"format": "json", "q": address, "limit": 1},
+                        headers={"User-Agent": "MitzvaTankApp/1.0"},
+                        timeout=10.0
+                    )
+                    
+                    if response.status_code == 200:
+                        data = response.json()
+                        if data and len(data) > 0:
+                            lat = float(data[0]["lat"])
+                            lng = float(data[0]["lon"])
+                            
+                            # Save to cache
+                            await cache_collection.update_one(
+                                {"address": person.direccion},
+                                {"$set": {"address": person.direccion, "lat": lat, "lng": lng, "updated_at": datetime.utcnow().isoformat()}},
+                                upsert=True
+                            )
+                            
+                            results.append({
+                                "row_index": person.row_index,
+                                "nombre": person.nombre,
+                                "direccion": person.direccion,
+                                "whatsapp": person.whatsapp,
+                                "tipo_entrega": person.tipo_entrega,
+                                "lat": lat,
+                                "lng": lng
+                            })
+                            logger.info(f"Geocoded {person.nombre}: {lat}, {lng}")
+                        else:
+                            logger.warning(f"No results for: {address}")
+                    
+                    # Respect rate limit
+                    await asyncio.sleep(1.1)
+                    
+                except Exception as e:
+                    logger.error(f"Error geocoding {person.direccion}: {e}")
+        
+        return {
+            "persons": results,
+            "total": len(persons),
+            "geocoded": len(results),
+            "pending": len(addresses_to_geocode) - min(10, len(addresses_to_geocode))
+        }
+    
+    except Exception as e:
+        logger.error(f"Error getting coordinates: {str(e)}")
         raise HTTPException(status_code=500, detail=str(e))
 
 @api_router.get("/ex/{location_name}", response_model=List[ExPersonData])

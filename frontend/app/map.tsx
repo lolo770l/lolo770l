@@ -17,18 +17,12 @@ import { useTheme } from '@/src/contexts/ThemeContext';
 
 const EXPO_PUBLIC_BACKEND_URL = process.env.EXPO_PUBLIC_BACKEND_URL;
 
-interface Person {
+interface GeocodedPerson {
   row_index: number;
   nombre: string;
-  whatsapp: string;
   direccion: string;
-  direccion_secundaria: string | null;
+  whatsapp: string;
   tipo_entrega: string;
-  referencia: string;
-  observaciones: string;
-}
-
-interface GeocodedPerson extends Person {
   lat: number;
   lng: number;
 }
@@ -40,10 +34,10 @@ export default function MapScreen() {
   const webViewRef = useRef<WebView>(null);
   
   const [loading, setLoading] = useState(true);
-  const [allPersons, setAllPersons] = useState<Person[]>([]);
-  const [geocodedPersons, setGeocodedPersons] = useState<GeocodedPerson[]>([]);
-  const [selectedPerson, setSelectedPerson] = useState<Person | null>(null);
-  const [geocodingProgress, setGeocodingProgress] = useState(0);
+  const [persons, setPersons] = useState<GeocodedPerson[]>([]);
+  const [totalPersons, setTotalPersons] = useState(0);
+  const [pendingGeocode, setPendingGeocode] = useState(0);
+  const [selectedPerson, setSelectedPerson] = useState<GeocodedPerson | null>(null);
 
   const tipoColors: { [key: string]: string } = {
     'Tank': '#4A90E2',
@@ -57,99 +51,53 @@ export default function MapScreen() {
     'Pendiente': 'time',
   };
 
-  const fetchPersons = useCallback(async () => {
+  const fetchCoordinates = useCallback(async () => {
     try {
       const email = await storage.getItem('user_email', '');
       
       const response = await fetch(
-        `${EXPO_PUBLIC_BACKEND_URL}/api/persons/${encodeURIComponent(location)}`,
+        `${EXPO_PUBLIC_BACKEND_URL}/api/persons/${encodeURIComponent(location)}/coordinates?tipo=${encodeURIComponent(tipo)}`,
         {
           headers: { 'authorization': email },
         }
       );
 
-      if (!response.ok) throw new Error('Error al cargar personas');
+      if (!response.ok) throw new Error('Error al cargar coordenadas');
 
-      const data: Person[] = await response.json();
+      const data = await response.json();
+      setPersons(data.persons || []);
+      setTotalPersons(data.total || 0);
+      setPendingGeocode(data.pending || 0);
+      setLoading(false);
       
-      // Filter by tipo
-      const filtered = data.filter(p => p.tipo_entrega === tipo);
-      setAllPersons(filtered);
-      
-      // Geocode addresses
-      if (filtered.length > 0) {
-        await geocodeAddresses(filtered);
-      } else {
-        setLoading(false);
+      // If there are pending geocodes, fetch again after a delay
+      if (data.pending > 0) {
+        setTimeout(() => fetchCoordinates(), 15000); // Retry in 15 seconds
       }
       
     } catch (error) {
-      console.error('Error fetching persons:', error);
-      Alert.alert('Error', 'No se pudieron cargar las personas');
+      console.error('Error fetching coordinates:', error);
+      Alert.alert('Error', 'No se pudieron cargar las ubicaciones');
       setLoading(false);
     }
   }, [location, tipo]);
 
-  const geocodeAddresses = async (persons: Person[]) => {
-    const geocoded: GeocodedPerson[] = [];
-    
-    for (let i = 0; i < persons.length; i++) {
-      const person = persons[i];
-      setGeocodingProgress(Math.round(((i + 1) / persons.length) * 100));
-      
-      if (!person.direccion || !person.direccion.trim()) continue;
-      
-      try {
-        const address = encodeURIComponent(person.direccion + ', Argentina');
-        const response = await fetch(
-          `https://nominatim.openstreetmap.org/search?format=json&q=${address}&limit=1`,
-          {
-            headers: { 
-              'User-Agent': 'MitzvaTankApp/1.0',
-              'Accept-Language': 'es'
-            },
-          }
-        );
-        
-        if (response.ok) {
-          const data = await response.json();
-          if (data && data.length > 0) {
-            geocoded.push({
-              ...person,
-              lat: parseFloat(data[0].lat),
-              lng: parseFloat(data[0].lon),
-            });
-          }
-        }
-        
-        // Delay to respect rate limits (1 request per second for Nominatim)
-        await new Promise(resolve => setTimeout(resolve, 1100));
-        
-      } catch (error) {
-        console.error(`Error geocoding ${person.nombre}:`, error);
-      }
-    }
-    
-    setGeocodedPersons(geocoded);
-    setLoading(false);
-  };
-
   useEffect(() => {
-    fetchPersons();
-  }, [fetchPersons]);
+    fetchCoordinates();
+  }, [fetchCoordinates]);
 
   const generateMapHtml = () => {
-    if (geocodedPersons.length === 0) return '';
+    if (persons.length === 0) return '';
     
     const markerColor = tipoColors[tipo] || '#4A90E2';
     
     // Calculate center
-    const lats = geocodedPersons.map(p => p.lat);
-    const lngs = geocodedPersons.map(p => p.lng);
+    const lats = persons.map(p => p.lat);
+    const lngs = persons.map(p => p.lng);
     const centerLat = (Math.min(...lats) + Math.max(...lats)) / 2;
     const centerLng = (Math.min(...lngs) + Math.max(...lngs)) / 2;
     
-    const markersJson = JSON.stringify(geocodedPersons.map((p, idx) => ({
+    const markersJson = JSON.stringify(persons.map((p, idx) => ({
       lat: p.lat,
       lng: p.lng,
       nombre: p.nombre,
@@ -169,38 +117,19 @@ export default function MapScreen() {
   <style>
     * { margin: 0; padding: 0; box-sizing: border-box; }
     html, body, #map { width: 100%; height: 100%; }
-    .custom-marker {
+    .marker-icon {
       display: flex;
       align-items: center;
       justify-content: center;
-      width: 30px;
-      height: 30px;
+      width: 32px;
+      height: 32px;
       background: ${markerColor};
       border: 3px solid white;
       border-radius: 50%;
       color: white;
       font-weight: bold;
-      font-size: 12px;
-      box-shadow: 0 2px 6px rgba(0,0,0,0.3);
-    }
-    .leaflet-popup-content {
-      margin: 10px;
-    }
-    .popup-content h3 {
-      margin: 0 0 5px 0;
-      color: ${markerColor};
-      font-size: 14px;
-    }
-    .popup-content p {
-      margin: 0;
-      font-size: 12px;
-      color: #666;
-    }
-    .popup-content .tap-text {
-      margin-top: 8px;
-      font-size: 11px;
-      color: #4A90E2;
-      font-style: italic;
+      font-size: 13px;
+      box-shadow: 0 3px 8px rgba(0,0,0,0.4);
     }
   </style>
 </head>
@@ -214,7 +143,7 @@ export default function MapScreen() {
     const map = L.map('map', {
       zoomControl: true,
       attributionControl: false
-    }).setView([centerLat, centerLng], 14);
+    }).setView([centerLat, centerLng], 13);
     
     L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
       maxZoom: 19,
@@ -225,23 +154,13 @@ export default function MapScreen() {
     markers.forEach((m) => {
       const icon = L.divIcon({
         className: '',
-        html: '<div class="custom-marker">' + m.index + '</div>',
-        iconSize: [30, 30],
-        iconAnchor: [15, 15],
-        popupAnchor: [0, -15]
+        html: '<div class="marker-icon">' + m.index + '</div>',
+        iconSize: [32, 32],
+        iconAnchor: [16, 16]
       });
       
       const marker = L.marker([m.lat, m.lng], { icon: icon }).addTo(map);
       bounds.push([m.lat, m.lng]);
-      
-      // Popup
-      marker.bindPopup(
-        '<div class="popup-content">' +
-        '<h3>' + m.nombre + '</h3>' +
-        '<p>' + m.direccion + '</p>' +
-        '<p class="tap-text">Toca para ver más</p>' +
-        '</div>'
-      );
       
       marker.on('click', () => {
         window.ReactNativeWebView.postMessage(JSON.stringify({
@@ -251,9 +170,8 @@ export default function MapScreen() {
       });
     });
     
-    // Fit all markers
     if (bounds.length > 1) {
-      map.fitBounds(bounds, { padding: [30, 30] });
+      map.fitBounds(bounds, { padding: [40, 40] });
     } else if (bounds.length === 1) {
       map.setView(bounds[0], 15);
     }
@@ -266,7 +184,7 @@ export default function MapScreen() {
     try {
       const message = JSON.parse(event.nativeEvent.data);
       if (message.type === 'markerClick') {
-        const person = allPersons.find(p => p.row_index === message.data.row_index);
+        const person = persons.find(p => p.row_index === message.data.row_index);
         if (person) {
           setSelectedPerson(person);
         }
@@ -300,7 +218,7 @@ export default function MapScreen() {
 
   const dynamicStyles = {
     container: { backgroundColor: isDarkMode ? '#1a1a2e' : '#F5F7FA' },
-    header: { backgroundColor: isDarkMode ? '#16213e' : '#fff', borderBottomColor: isDarkMode ? '#0f3460' : '#E1E8ED' },
+    header: { backgroundColor: isDarkMode ? 'rgba(22,33,62,0.95)' : 'rgba(255,255,255,0.95)', borderBottomColor: isDarkMode ? '#0f3460' : '#E1E8ED' },
     title: { color: isDarkMode ? '#fff' : '#2C3E50' },
     infoPanel: { backgroundColor: isDarkMode ? '#16213e' : '#fff' },
     text: { color: isDarkMode ? '#E1E8ED' : '#2C3E50' },
@@ -311,14 +229,7 @@ export default function MapScreen() {
     return (
       <View style={[styles.container, styles.centered, dynamicStyles.container]}>
         <ActivityIndicator size="large" color={tipoColors[tipo] || '#4A90E2'} />
-        <Text style={[styles.loadingText, dynamicStyles.text]}>
-          {geocodingProgress > 0 ? `Ubicando direcciones... ${geocodingProgress}%` : 'Cargando...'}
-        </Text>
-        {allPersons.length > 0 && (
-          <Text style={[styles.loadingSubtext, dynamicStyles.subtext]}>
-            {geocodedPersons.length} de {allPersons.length} ubicadas
-          </Text>
-        )}
+        <Text style={[styles.loadingText, dynamicStyles.text]}>Cargando mapa...</Text>
       </View>
     );
   }
@@ -337,15 +248,25 @@ export default function MapScreen() {
           <Text style={[styles.title, dynamicStyles.title]}>{tipo}</Text>
         </View>
         <View style={[styles.badge, { backgroundColor: tipoColors[tipo] }]}>
-          <Text style={styles.badgeText}>{geocodedPersons.length}/{allPersons.length}</Text>
+          <Text style={styles.badgeText}>{persons.length}/{totalPersons}</Text>
         </View>
       </View>
+
+      {/* Pending indicator */}
+      {pendingGeocode > 0 && (
+        <View style={styles.pendingBanner}>
+          <ActivityIndicator size="small" color="#fff" />
+          <Text style={styles.pendingText}>
+            Ubicando {pendingGeocode} direcciones más...
+          </Text>
+        </View>
+      )}
 
       {/* Map */}
       {mapHtml ? (
         <WebView
           ref={webViewRef}
-          style={styles.map}
+          style={[styles.map, pendingGeocode > 0 && { marginTop: 120 }]}
           source={{ html: mapHtml }}
           onMessage={handleWebViewMessage}
           javaScriptEnabled={true}
@@ -355,11 +276,16 @@ export default function MapScreen() {
         <View style={[styles.map, styles.centered]}>
           <Ionicons name="map-outline" size={64} color="#BDC3C7" />
           <Text style={[styles.emptyText, dynamicStyles.text]}>
-            No se pudieron ubicar direcciones
+            {totalPersons > 0 
+              ? 'No se pudieron ubicar las direcciones' 
+              : `No hay personas de tipo ${tipo}`
+            }
           </Text>
-          <Text style={[styles.emptySubtext, dynamicStyles.subtext]}>
-            Total: {allPersons.length} personas
-          </Text>
+          {totalPersons > 0 && (
+            <TouchableOpacity style={styles.retryButton} onPress={fetchCoordinates}>
+              <Text style={styles.retryText}>Reintentar</Text>
+            </TouchableOpacity>
+          )}
         </View>
       )}
 
@@ -428,11 +354,31 @@ const styles = StyleSheet.create({
   title: { fontSize: 18, fontWeight: 'bold' },
   badge: { paddingHorizontal: 10, paddingVertical: 4, borderRadius: 12 },
   badgeText: { color: '#fff', fontWeight: '600', fontSize: 13 },
+  pendingBanner: {
+    position: 'absolute',
+    top: 85,
+    left: 0,
+    right: 0,
+    backgroundColor: '#F39C12',
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    padding: 8,
+    gap: 8,
+    zIndex: 99,
+  },
+  pendingText: { color: '#fff', fontSize: 13 },
   map: { flex: 1, marginTop: 85 },
   loadingText: { marginTop: 16, fontSize: 16 },
-  loadingSubtext: { marginTop: 8, fontSize: 14 },
-  emptyText: { marginTop: 16, fontSize: 16 },
-  emptySubtext: { marginTop: 8, fontSize: 14 },
+  emptyText: { marginTop: 16, fontSize: 16, textAlign: 'center', paddingHorizontal: 20 },
+  retryButton: {
+    marginTop: 16,
+    backgroundColor: '#4A90E2',
+    paddingHorizontal: 20,
+    paddingVertical: 10,
+    borderRadius: 8,
+  },
+  retryText: { color: '#fff', fontWeight: '600' },
   infoPanel: {
     position: 'absolute',
     bottom: 0,
