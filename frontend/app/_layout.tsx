@@ -1,10 +1,11 @@
 import { Stack } from "expo-router";
 import * as SplashScreen from "expo-splash-screen";
 import { useEffect } from "react";
-import { LogBox } from "react-native";
+import { LogBox, View } from "react-native";
 
 import { useIconFonts } from "@/src/hooks/use-icon-fonts";
 import { ThemeProvider } from '@/src/contexts/ThemeContext';
+import OfflineBanner from '@/src/components/OfflineBanner';
 
 
 // Disable logbox errors etc so that users can see the app
@@ -32,7 +33,12 @@ export default function RootLayout() {
 
   return (
     <ThemeProvider>
-      <Stack screenOptions={{ headerShown: false }} />
+      <View style={{ flex: 1 }}>
+        <OfflineBanner />
+        <View style={{ flex: 1 }}>
+          <Stack screenOptions={{ headerShown: false }} />
+        </View>
+      </View>
     </ThemeProvider>
   );
 }

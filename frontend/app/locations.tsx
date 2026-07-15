@@ -13,6 +13,7 @@ import { useRouter } from 'expo-router';
 import { Ionicons } from '@expo/vector-icons';
 import { storage } from '@/src/utils/storage';
 import { useTheme } from '@/src/contexts/ThemeContext';
+import { cachedGet } from '@/src/utils/offline';
 
 const EXPO_PUBLIC_BACKEND_URL = process.env.EXPO_PUBLIC_BACKEND_URL;
 
@@ -51,33 +52,29 @@ export default function LocationsScreen() {
       setUserEmail(email);
       setIsSuperAdmin(superAdmin === 'true');
 
-      // First, get allowed provinces for this user
-      const provincesResponse = await fetch(`${EXPO_PUBLIC_BACKEND_URL}/api/users/my-provinces`, {
-        headers: { 'authorization': email },
-      });
-      
+      // First, get allowed provinces for this user (cached for offline)
       let userProvinces: string[] = [];
       let isUserSuperAdmin = false;
-      
-      if (provincesResponse.ok) {
-        const provincesData = await provincesResponse.json();
+
+      try {
+        const { data: provincesData } = await cachedGet<{ provinces?: string[]; is_super_admin?: boolean }>(
+          `${EXPO_PUBLIC_BACKEND_URL}/api/users/my-provinces`,
+          { authorization: email },
+          `provinces_${email}`,
+        );
         userProvinces = provincesData.provinces || [];
         isUserSuperAdmin = provincesData.is_super_admin || false;
+      } catch {
+        // no cache and offline -> treat as no restrictions to avoid empty screen
       }
-      
+
       setAllowedProvinces(userProvinces);
 
-      const response = await fetch(`${EXPO_PUBLIC_BACKEND_URL}/api/locations`, {
-        headers: {
-          'authorization': email,
-        },
-      });
-
-      if (!response.ok) {
-        throw new Error('Error al cargar localidades');
-      }
-
-      const data: Location[] = await response.json();
+      const { data } = await cachedGet<Location[]>(
+        `${EXPO_PUBLIC_BACKEND_URL}/api/locations`,
+        { authorization: email },
+        'locations',
+      );
       
       // Group by province
       const grouped: { [key: string]: Location[] } = {};

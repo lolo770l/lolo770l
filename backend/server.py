@@ -27,6 +27,27 @@ scope = ['https://spreadsheets.google.com/feeds', 'https://www.googleapis.com/au
 creds = ServiceAccountCredentials.from_json_keyfile_name(ROOT_DIR / 'google_credentials.json', scope)
 gc = gspread.authorize(creds)
 
+# In-memory TTL cache for parsed persons per location. Google Sheets allows only
+# ~60 read requests/minute per service account, shared across ALL app users, so
+# repeated list/map/refresh views (and concurrent field users) would exhaust the
+# quota. This cache serves reads from memory for a short window and is
+# invalidated whenever a write happens for that location.
+import time as _time
+_persons_cache = {}  # location_name -> (timestamp, List[PersonData])
+PERSONS_CACHE_TTL = 45  # seconds
+
+def _persons_cache_get(location_name):
+    entry = _persons_cache.get(location_name)
+    if entry and (_time.time() - entry[0]) < PERSONS_CACHE_TTL:
+        return entry[1]
+    return None
+
+def _persons_cache_set(location_name, data):
+    _persons_cache[location_name] = (_time.time(), data)
+
+def _persons_cache_invalidate(location_name):
+    _persons_cache.pop(location_name, None)
+
 # Super admin emails (can manage other users)
 SUPER_ADMIN_EMAILS = ['lior.duek15@gmail.com', 'mitzvatankargentina@gmail.com']
 
@@ -637,6 +658,11 @@ async def get_persons(location_name: str, email: str = Header(None, alias="autho
     if location_name not in LOCATIONS:
         raise HTTPException(status_code=404, detail="Location not found")
     
+    # Serve from short-lived cache to protect the shared Google API quota
+    cached_persons = _persons_cache_get(location_name)
+    if cached_persons is not None:
+        return cached_persons
+    
     try:
         # Run in thread pool to avoid blocking
         def get_sheet_data():
@@ -646,6 +672,7 @@ async def get_persons(location_name: str, email: str = Header(None, alias="autho
         all_values = await asyncio.to_thread(get_sheet_data)
         
         if len(all_values) < 2:
+            _persons_cache_set(location_name, [])
             return []
         
         # Parse header to find column indices
@@ -742,6 +769,7 @@ async def get_persons(location_name: str, email: str = Header(None, alias="autho
             )
             persons.append(person)
         
+        _persons_cache_set(location_name, persons)
         return persons
     
     except Exception as e:
@@ -789,6 +817,8 @@ async def get_persons_with_coordinates(
                     "direccion": person.direccion,
                     "whatsapp": person.whatsapp,
                     "tipo_entrega": person.tipo_entrega,
+                    "referencia": person.referencia,
+                    "observaciones": person.observaciones,
                     "lat": cached["lat"],
                     "lng": cached["lng"]
                 })
@@ -853,6 +883,8 @@ async def get_persons_with_coordinates(
                         "direccion": person.direccion,
                         "whatsapp": person.whatsapp,
                         "tipo_entrega": person.tipo_entrega,
+                        "referencia": person.referencia,
+                        "observaciones": person.observaciones,
                         "lat": lat,
                         "lng": lng
                     })
@@ -1019,6 +1051,7 @@ async def update_after_visit(
                 safe_sheet_operation(sheet.update_cell, update.row_index, observaciones_col_index, update.observaciones.strip())
         
         await asyncio.to_thread(update_sheet)
+        _persons_cache_invalidate(location_name)
         return {"success": True, "message": "Datos actualizados correctamente"}
     
     except Exception as e:
@@ -1065,6 +1098,7 @@ async def add_person(
             safe_sheet_operation(sheet.append_row, new_row)
         
         await asyncio.to_thread(add_to_sheet)
+        _persons_cache_invalidate(location_name)
         return {"success": True, "message": "Persona agregada correctamente"}
     
     except Exception as e:
@@ -1109,6 +1143,7 @@ async def update_tipo_entrega(
             safe_sheet_operation(sheet.update_cell, update.row_index, tipo_col_index, update.tipo_entrega)
         
         await asyncio.to_thread(update_sheet)
+        _persons_cache_invalidate(location_name)
         return {"success": True, "message": f"Tipo de entrega actualizado a {update.tipo_entrega}"}
     
     except Exception as e:

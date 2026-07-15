@@ -16,6 +16,7 @@ import { storage } from '@/src/utils/storage';
 import { useTheme } from '@/src/contexts/ThemeContext';
 
 const EXPO_PUBLIC_BACKEND_URL = process.env.EXPO_PUBLIC_BACKEND_URL;
+const GOOGLE_MAPS_API_KEY = process.env.EXPO_PUBLIC_GOOGLE_MAPS_API_KEY;
 
 interface GeocodedPerson {
   row_index: number;
@@ -23,6 +24,8 @@ interface GeocodedPerson {
   direccion: string;
   whatsapp: string;
   tipo_entrega: string;
+  referencia?: string;
+  observaciones?: string;
   lat: number;
   lng: number;
 }
@@ -130,25 +133,25 @@ export default function MapScreen() {
 <html>
 <head>
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
-  <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
-  <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
   <style>
     * { margin: 0; padding: 0; box-sizing: border-box; }
     html, body, #map { width: 100%; height: 100%; }
-    .marker-icon {
+    .gm-marker {
       display: flex;
       align-items: center;
       justify-content: center;
-      width: 32px;
-      height: 32px;
+      width: 30px;
+      height: 30px;
       background: ${markerColor};
       border: 3px solid white;
-      border-radius: 50%;
+      border-radius: 50% 50% 50% 0;
+      transform: rotate(-45deg);
       color: white;
       font-weight: bold;
-      font-size: 13px;
+      font-size: 12px;
       box-shadow: 0 3px 8px rgba(0,0,0,0.4);
     }
+    .gm-marker span { transform: rotate(45deg); }
   </style>
 </head>
 <body>
@@ -157,45 +160,67 @@ export default function MapScreen() {
     const markers = ${markersJson};
     const centerLat = ${centerLat};
     const centerLng = ${centerLng};
-    
-    const map = L.map('map', {
-      zoomControl: true,
-      attributionControl: false
-    }).setView([centerLat, centerLng], 13);
-    
-    L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
-      maxZoom: 19,
-    }).addTo(map);
-    
-    const bounds = [];
-    
-    markers.forEach((m) => {
-      const icon = L.divIcon({
-        className: '',
-        html: '<div class="marker-icon">' + m.index + '</div>',
-        iconSize: [32, 32],
-        iconAnchor: [16, 16]
-      });
-      
-      const marker = L.marker([m.lat, m.lng], { icon: icon }).addTo(map);
-      bounds.push([m.lat, m.lng]);
-      
-      marker.on('click', () => {
-        const payload = JSON.stringify({ type: 'markerClick', data: m });
-        if (window.ReactNativeWebView && window.ReactNativeWebView.postMessage) {
-          window.ReactNativeWebView.postMessage(payload);
-        } else if (window.parent) {
-          window.parent.postMessage(payload, '*');
-        }
-      });
-    });
-    
-    if (bounds.length > 1) {
-      map.fitBounds(bounds, { padding: [40, 40] });
-    } else if (bounds.length === 1) {
-      map.setView(bounds[0], 15);
+
+    function sendToHost(payload) {
+      if (window.ReactNativeWebView && window.ReactNativeWebView.postMessage) {
+        window.ReactNativeWebView.postMessage(payload);
+      } else if (window.parent) {
+        window.parent.postMessage(payload, '*');
+      }
     }
+
+    function initMap() {
+      const map = new google.maps.Map(document.getElementById('map'), {
+        center: { lat: centerLat, lng: centerLng },
+        zoom: 13,
+        disableDefaultUI: true,
+        zoomControl: true,
+        gestureHandling: 'greedy',
+      });
+
+      const bounds = new google.maps.LatLngBounds();
+      const pinColor = '${markerColor}';
+
+      markers.forEach((m) => {
+        const icon = {
+          path: 'M12 0C7 0 3 4 3 9c0 6.5 9 15 9 15s9-8.5 9-15c0-5-4-9-9-9z',
+          fillColor: pinColor,
+          fillOpacity: 1,
+          strokeColor: '#ffffff',
+          strokeWeight: 2,
+          scale: 1.6,
+          anchor: new google.maps.Point(12, 24),
+          labelOrigin: new google.maps.Point(12, 9),
+        };
+
+        const marker = new google.maps.Marker({
+          map,
+          position: { lat: m.lat, lng: m.lng },
+          title: m.nombre,
+          icon,
+          label: { text: String(m.index), color: '#ffffff', fontSize: '11px', fontWeight: 'bold' },
+        });
+
+        marker.addListener('click', () => {
+          sendToHost(JSON.stringify({ type: 'markerClick', data: m }));
+        });
+
+        bounds.extend({ lat: m.lat, lng: m.lng });
+      });
+
+      if (markers.length > 1) {
+        map.fitBounds(bounds, 48);
+      } else if (markers.length === 1) {
+        map.setCenter({ lat: markers[0].lat, lng: markers[0].lng });
+        map.setZoom(15);
+      }
+    }
+
+    window.gm_authFailure = function () {
+      document.body.innerHTML = '<div style="padding:20px;font-family:sans-serif;color:#c0392b;">Error de Google Maps: revisá la API Key (Maps JavaScript API activada y restricciones).</div>';
+    };
   </script>
+  <script async src="https://maps.googleapis.com/maps/api/js?key=${GOOGLE_MAPS_API_KEY}&callback=initMap&loading=async"></script>
 </body>
 </html>`;
   };
@@ -229,11 +254,6 @@ export default function MapScreen() {
     if (!selectedPerson?.whatsapp) return;
     const phone = selectedPerson.whatsapp.replace(/\D/g, '');
     Linking.openURL(`https://wa.me/${phone}`);
-  };
-
-  const goToPersonDetail = () => {
-    if (!selectedPerson) return;
-    router.push(`/person-detail?location=${encodeURIComponent(location)}&person=${encodeURIComponent(JSON.stringify(selectedPerson))}`);
   };
 
   const dynamicStyles = {
@@ -323,39 +343,58 @@ export default function MapScreen() {
       {selectedPerson && (
         <View style={[styles.infoPanel, dynamicStyles.infoPanel]}>
           <View style={styles.infoPanelDrag} />
-          
-          <Text style={[styles.infoAddress, dynamicStyles.subtext]} numberOfLines={2}>
-            {selectedPerson.direccion}
-          </Text>
-          
+
           <View style={styles.infoNameRow}>
             <Ionicons name="person-outline" size={20} color={tipoColors[tipo]} />
             <Text style={[styles.infoName, { color: tipoColors[tipo] }]}>{selectedPerson.nombre}</Text>
+            <View style={[styles.tipoChip, { backgroundColor: tipoColors[tipo] }]}>
+              <Text style={styles.tipoChipText}>{selectedPerson.tipo_entrega || tipo}</Text>
+            </View>
           </View>
-          
-          <Text style={[styles.infoIndex, dynamicStyles.subtext]}>#{selectedPerson.row_index}</Text>
+
+          <View style={styles.infoRow}>
+            <Ionicons name="location-outline" size={16} color="#95A5A6" />
+            <Text style={[styles.infoRowText, dynamicStyles.text]}>{selectedPerson.direccion || 'Sin dirección'}</Text>
+          </View>
+
+          {!!selectedPerson.whatsapp && (
+            <View style={styles.infoRow}>
+              <Ionicons name="logo-whatsapp" size={16} color="#25D366" />
+              <Text style={[styles.infoRowText, dynamicStyles.text]}>{selectedPerson.whatsapp}</Text>
+            </View>
+          )}
+
+          {!!selectedPerson.referencia && (
+            <View style={styles.infoRow}>
+              <Ionicons name="bookmark-outline" size={16} color="#95A5A6" />
+              <Text style={[styles.infoRowText, dynamicStyles.text]}>
+                <Text style={styles.infoLabel}>Referencia: </Text>{selectedPerson.referencia}
+              </Text>
+            </View>
+          )}
+
+          {!!selectedPerson.observaciones && (
+            <View style={styles.infoRow}>
+              <Ionicons name="chatbubble-ellipses-outline" size={16} color="#95A5A6" />
+              <Text style={[styles.infoRowText, dynamicStyles.text]}>
+                <Text style={styles.infoLabel}>Obs.: </Text>{selectedPerson.observaciones}
+              </Text>
+            </View>
+          )}
 
           <View style={styles.actionButtons}>
             <TouchableOpacity style={styles.actionBtn} onPress={() => setSelectedPerson(null)}>
               <Ionicons name="close-circle-outline" size={28} color="#95A5A6" />
             </TouchableOpacity>
-            
-            {selectedPerson.whatsapp && (
+
+            {!!selectedPerson.whatsapp && (
               <TouchableOpacity style={styles.actionBtn} onPress={openWhatsApp}>
                 <Ionicons name="logo-whatsapp" size={28} color="#25D366" />
               </TouchableOpacity>
             )}
-            
+
             <TouchableOpacity style={styles.actionBtn} onPress={openNavigation}>
               <Ionicons name="navigate" size={28} color="#E74C3C" />
-            </TouchableOpacity>
-            
-            <TouchableOpacity style={styles.actionBtn} onPress={goToPersonDetail}>
-              <Ionicons name="create-outline" size={28} color="#4A90E2" />
-            </TouchableOpacity>
-            
-            <TouchableOpacity style={styles.actionBtn} onPress={openNavigation}>
-              <Ionicons name="car" size={28} color="#2C3E50" />
             </TouchableOpacity>
           </View>
         </View>
@@ -425,10 +464,13 @@ const styles = StyleSheet.create({
     elevation: 10,
   },
   infoPanelDrag: { width: 40, height: 4, backgroundColor: '#BDC3C7', borderRadius: 2, alignSelf: 'center', marginBottom: 12 },
-  infoAddress: { fontSize: 14, marginBottom: 8 },
-  infoNameRow: { flexDirection: 'row', alignItems: 'center', gap: 8, marginBottom: 4 },
-  infoName: { fontSize: 17, fontWeight: '600' },
-  infoIndex: { fontSize: 13, marginBottom: 16 },
-  actionButtons: { flexDirection: 'row', justifyContent: 'space-around', borderTopWidth: 1, borderTopColor: '#E1E8ED', paddingTop: 14 },
+  infoNameRow: { flexDirection: 'row', alignItems: 'center', gap: 8, marginBottom: 10 },
+  infoName: { fontSize: 17, fontWeight: '600', flexShrink: 1 },
+  tipoChip: { marginLeft: 'auto', paddingHorizontal: 10, paddingVertical: 3, borderRadius: 10 },
+  tipoChipText: { color: '#fff', fontSize: 11, fontWeight: '700' },
+  infoRow: { flexDirection: 'row', alignItems: 'flex-start', gap: 8, marginBottom: 6 },
+  infoRowText: { fontSize: 14, flex: 1, lineHeight: 19 },
+  infoLabel: { fontWeight: '700' },
+  actionButtons: { flexDirection: 'row', justifyContent: 'space-around', borderTopWidth: 1, borderTopColor: '#E1E8ED', paddingTop: 14, marginTop: 8 },
   actionBtn: { padding: 10 },
 });

@@ -14,6 +14,7 @@ import {
 import { useRouter, useLocalSearchParams } from 'expo-router';
 import { Ionicons } from '@expo/vector-icons';
 import { storage } from '@/src/utils/storage';
+import { queuedMutate } from '@/src/utils/offline';
 
 const EXPO_PUBLIC_BACKEND_URL = process.env.EXPO_PUBLIC_BACKEND_URL;
 
@@ -43,38 +44,33 @@ export default function AddPersonScreen() {
     try {
       const email = await storage.getItem('user_email', '');
       
-      const response = await fetch(
+      const { ok, queued } = await queuedMutate(
         `${EXPO_PUBLIC_BACKEND_URL}/api/persons/${encodeURIComponent(location)}/add`,
+        'POST',
         {
-          method: 'POST',
-          headers: {
-            'Content-Type': 'application/json',
-            'authorization': email,
-          },
-          body: JSON.stringify({
-            nombre,
-            whatsapp,
-            otros_contacto: otrosContacto,
-            direccion,
-            mail,
-            referencia,
-            observaciones,
-            tipo_entrega: tipoEntrega,
-          }),
-        }
+          nombre,
+          whatsapp,
+          otros_contacto: otrosContacto,
+          direccion,
+          mail,
+          referencia,
+          observaciones,
+          tipo_entrega: tipoEntrega,
+        },
+        email,
+        `Nueva persona: ${nombre}`,
       );
 
-      const data = await response.json();
-
-      if (response.ok && data.success) {
-        Alert.alert('Éxito', 'Persona agregada correctamente', [
-          {
-            text: 'OK',
-            onPress: () => router.back(),
-          },
-        ]);
+      if (ok) {
+        Alert.alert(
+          'Éxito',
+          queued
+            ? 'Persona guardada. Se agregará a Google Sheets cuando haya conexión.'
+            : 'Persona agregada correctamente',
+          [{ text: 'OK', onPress: () => router.back() }],
+        );
       } else {
-        throw new Error(data.detail || 'Error al guardar');
+        throw new Error('Error al guardar');
       }
     } catch (error) {
       console.error('Error adding person:', error);

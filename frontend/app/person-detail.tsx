@@ -16,6 +16,7 @@ import {
 import { useRouter, useLocalSearchParams } from 'expo-router';
 import { Ionicons } from '@expo/vector-icons';
 import { storage } from '@/src/utils/storage';
+import { queuedMutate } from '@/src/utils/offline';
 
 const EXPO_PUBLIC_BACKEND_URL = process.env.EXPO_PUBLIC_BACKEND_URL;
 
@@ -135,22 +136,18 @@ export default function PersonDetailScreen() {
         }
       });
       
-      await fetch(
+      await queuedMutate(
         `${EXPO_PUBLIC_BACKEND_URL}/api/persons/${encodeURIComponent(location)}/after-visit`,
+        'POST',
         {
-          method: 'POST',
-          headers: {
-            'Content-Type': 'application/json',
-            'authorization': email,
-          },
-          body: JSON.stringify({
-            row_index: person.row_index,
-            encontrado: despuesEncontrado,
-            que_hizo: queHizoArray,
-            que_hizo_texto: queHizoText !== undefined ? queHizoText : despuesQueHizoTexto,
-            observaciones: despuesObservaciones,
-          }),
-        }
+          row_index: person.row_index,
+          encontrado: despuesEncontrado,
+          que_hizo: queHizoArray,
+          que_hizo_texto: queHizoText !== undefined ? queHizoText : despuesQueHizoTexto,
+          observaciones: despuesObservaciones,
+        },
+        email,
+        `Visita: ${person.nombre}`,
       );
     } catch (error) {
       console.error('Error auto-saving after visit:', error);
@@ -163,35 +160,37 @@ export default function PersonDetailScreen() {
     setSavingAfter(true);
     try {
       const email = await storage.getItem('user_email', '');
-      
-      const response = await fetch(
+
+      // Convert dict to array format for backend
+      const queHizoArray: string[] = [];
+      Object.keys(despuesQueHizo).forEach(key => {
+        for (let i = 0; i < despuesQueHizo[key]; i++) queHizoArray.push(key);
+      });
+
+      const { ok, queued } = await queuedMutate(
         `${EXPO_PUBLIC_BACKEND_URL}/api/persons/${encodeURIComponent(location)}/after-visit`,
+        'POST',
         {
-          method: 'POST',
-          headers: {
-            'Content-Type': 'application/json',
-            'authorization': email,
-          },
-          body: JSON.stringify({
-            row_index: person.row_index,
-            encontrado: despuesEncontrado,
-            que_hizo: despuesQueHizo,
-            observaciones: despuesObservaciones,
-          }),
-        }
+          row_index: person.row_index,
+          encontrado: despuesEncontrado,
+          que_hizo: queHizoArray,
+          que_hizo_texto: despuesQueHizoTexto,
+          observaciones: despuesObservaciones,
+        },
+        email,
+        `Visita: ${person.nombre}`,
       );
 
-      const data = await response.json();
-
-      if (response.ok && data.success) {
-        Alert.alert('Éxito', 'Datos guardados en Google Sheets', [
-          {
-            text: 'OK',
-            onPress: () => router.back(),
-          },
-        ]);
+      if (ok) {
+        Alert.alert(
+          'Éxito',
+          queued
+            ? 'Guardado. Se subirá a Google Sheets cuando haya conexión.'
+            : 'Datos guardados en Google Sheets',
+          [{ text: 'OK', onPress: () => router.back() }],
+        );
       } else {
-        throw new Error(data.detail || 'Error al guardar');
+        throw new Error('Error al guardar');
       }
     } catch (error) {
       console.error('Error saving after visit:', error);
@@ -284,32 +283,24 @@ export default function PersonDetailScreen() {
 
   const handleChangeTipoEntrega = async (newTipo: string) => {
     if (newTipo === tipoEntrega) return;
-    
+
+    const prevTipo = tipoEntrega;
+    setTipoEntrega(newTipo); // optimistic
     setSavingTipo(true);
     try {
       const email = await storage.getItem('user_email', '');
-      
-      const response = await fetch(
+
+      const { ok } = await queuedMutate(
         `${EXPO_PUBLIC_BACKEND_URL}/api/persons/${encodeURIComponent(location)}/update-tipo`,
-        {
-          method: 'POST',
-          headers: {
-            'Content-Type': 'application/json',
-            'authorization': email,
-          },
-          body: JSON.stringify({
-            row_index: person.row_index,
-            tipo_entrega: newTipo,
-          }),
-        }
+        'POST',
+        { row_index: person.row_index, tipo_entrega: newTipo },
+        email,
+        `Tipo: ${person.nombre} → ${newTipo}`,
       );
 
-      const data = await response.json();
-
-      if (response.ok && data.success) {
-        setTipoEntrega(newTipo);
-      } else {
-        throw new Error(data.detail || 'Error al actualizar');
+      if (!ok) {
+        setTipoEntrega(prevTipo);
+        throw new Error('Error al actualizar');
       }
     } catch (error) {
       console.error('Error updating tipo entrega:', error);

@@ -16,6 +16,7 @@ import {
 import { useRouter, useLocalSearchParams } from 'expo-router';
 import { Ionicons } from '@expo/vector-icons';
 import { storage } from '@/src/utils/storage';
+import { cachedGet } from '@/src/utils/offline';
 
 const EXPO_PUBLIC_BACKEND_URL = process.env.EXPO_PUBLIC_BACKEND_URL;
 
@@ -68,20 +69,11 @@ export default function PersonsScreen() {
       }
       setUserEmail(email);
 
-      const response = await fetch(
+      const { data } = await cachedGet<Person[]>(
         `${EXPO_PUBLIC_BACKEND_URL}/api/persons/${encodeURIComponent(location)}`,
-        {
-          headers: {
-            'authorization': email,
-          },
-        }
+        { authorization: email },
+        `persons_${location}`,
       );
-
-      if (!response.ok) {
-        throw new Error('Error al cargar personas');
-      }
-
-      const data = await response.json();
       
       // Load "antes de ir" data from local storage for each person
       const personsWithLocalData = await Promise.all(
