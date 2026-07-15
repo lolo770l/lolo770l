@@ -8,7 +8,6 @@ import {
   Alert,
   Linking,
   Platform,
-  FlatList,
 } from 'react-native';
 import { useRouter, useLocalSearchParams } from 'expo-router';
 import { Ionicons } from '@expo/vector-icons';
@@ -29,6 +28,11 @@ interface Person {
   observaciones: string;
 }
 
+interface GeocodedPerson extends Person {
+  lat: number;
+  lng: number;
+}
+
 export default function MapScreen() {
   const router = useRouter();
   const { location, tipo } = useLocalSearchParams<{ location: string; tipo: string }>();
@@ -37,8 +41,9 @@ export default function MapScreen() {
   
   const [loading, setLoading] = useState(true);
   const [allPersons, setAllPersons] = useState<Person[]>([]);
+  const [geocodedPersons, setGeocodedPersons] = useState<GeocodedPerson[]>([]);
   const [selectedPerson, setSelectedPerson] = useState<Person | null>(null);
-  const [mapReady, setMapReady] = useState(false);
+  const [geocodingProgress, setGeocodingProgress] = useState(0);
 
   const tipoColors: { [key: string]: string } = {
     'Tank': '#4A90E2',
@@ -70,7 +75,13 @@ export default function MapScreen() {
       // Filter by tipo
       const filtered = data.filter(p => p.tipo_entrega === tipo);
       setAllPersons(filtered);
-      setLoading(false);
+      
+      // Geocode addresses
+      if (filtered.length > 0) {
+        await geocodeAddresses(filtered);
+      } else {
+        setLoading(false);
+      }
       
     } catch (error) {
       console.error('Error fetching persons:', error);
@@ -79,172 +90,174 @@ export default function MapScreen() {
     }
   }, [location, tipo]);
 
+  const geocodeAddresses = async (persons: Person[]) => {
+    const geocoded: GeocodedPerson[] = [];
+    
+    for (let i = 0; i < persons.length; i++) {
+      const person = persons[i];
+      setGeocodingProgress(Math.round(((i + 1) / persons.length) * 100));
+      
+      if (!person.direccion || !person.direccion.trim()) continue;
+      
+      try {
+        const address = encodeURIComponent(person.direccion + ', Argentina');
+        const response = await fetch(
+          `https://nominatim.openstreetmap.org/search?format=json&q=${address}&limit=1`,
+          {
+            headers: { 
+              'User-Agent': 'MitzvaTankApp/1.0',
+              'Accept-Language': 'es'
+            },
+          }
+        );
+        
+        if (response.ok) {
+          const data = await response.json();
+          if (data && data.length > 0) {
+            geocoded.push({
+              ...person,
+              lat: parseFloat(data[0].lat),
+              lng: parseFloat(data[0].lon),
+            });
+          }
+        }
+        
+        // Delay to respect rate limits (1 request per second for Nominatim)
+        await new Promise(resolve => setTimeout(resolve, 1100));
+        
+      } catch (error) {
+        console.error(`Error geocoding ${person.nombre}:`, error);
+      }
+    }
+    
+    setGeocodedPersons(geocoded);
+    setLoading(false);
+  };
+
   useEffect(() => {
     fetchPersons();
   }, [fetchPersons]);
 
   const generateMapHtml = () => {
-    const markerColor = tipoColors[tipo] || '#4A90E2';
-    const colorHex = markerColor.replace('#', '');
+    if (geocodedPersons.length === 0) return '';
     
-    // Create markers data
-    const markersData = allPersons.map((p, index) => ({
-      index: index + 1,
+    const markerColor = tipoColors[tipo] || '#4A90E2';
+    
+    // Calculate center
+    const lats = geocodedPersons.map(p => p.lat);
+    const lngs = geocodedPersons.map(p => p.lng);
+    const centerLat = (Math.min(...lats) + Math.max(...lats)) / 2;
+    const centerLng = (Math.min(...lngs) + Math.max(...lngs)) / 2;
+    
+    const markersJson = JSON.stringify(geocodedPersons.map((p, idx) => ({
+      lat: p.lat,
+      lng: p.lng,
       nombre: p.nombre,
-      direccion: p.direccion || 'Sin dirección',
+      direccion: p.direccion,
       whatsapp: p.whatsapp || '',
       row_index: p.row_index,
-    }));
-
-    // Default center (Argentina)
-    const defaultCenter = { lat: -38.9516, lng: -68.0591 };
+      index: idx + 1,
+    })));
 
     return `
 <!DOCTYPE html>
 <html>
 <head>
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+  <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
+  <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
   <style>
     * { margin: 0; padding: 0; box-sizing: border-box; }
-    html, body { width: 100%; height: 100%; font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif; }
-    #map { width: 100%; height: 100%; }
-    .loading { 
-      display: flex; 
-      justify-content: center; 
-      align-items: center; 
-      height: 100%; 
-      font-size: 16px; 
-      color: #666;
-      flex-direction: column;
-      gap: 12px;
-    }
-    .spinner {
-      width: 40px;
-      height: 40px;
-      border: 4px solid #f3f3f3;
-      border-top: 4px solid ${markerColor};
-      border-radius: 50%;
-      animation: spin 1s linear infinite;
-    }
-    @keyframes spin {
-      0% { transform: rotate(0deg); }
-      100% { transform: rotate(360deg); }
-    }
-    .gm-style-iw { max-width: 250px !important; }
-    .info-window { padding: 8px; }
-    .info-window h3 { margin: 0 0 4px 0; font-size: 14px; color: ${markerColor}; }
-    .info-window p { margin: 0; font-size: 12px; color: #666; }
-    .info-window .index { 
-      display: inline-block;
+    html, body, #map { width: 100%; height: 100%; }
+    .custom-marker {
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      width: 30px;
+      height: 30px;
       background: ${markerColor};
-      color: white;
-      width: 20px;
-      height: 20px;
+      border: 3px solid white;
       border-radius: 50%;
-      text-align: center;
-      line-height: 20px;
+      color: white;
+      font-weight: bold;
+      font-size: 12px;
+      box-shadow: 0 2px 6px rgba(0,0,0,0.3);
+    }
+    .leaflet-popup-content {
+      margin: 10px;
+    }
+    .popup-content h3 {
+      margin: 0 0 5px 0;
+      color: ${markerColor};
+      font-size: 14px;
+    }
+    .popup-content p {
+      margin: 0;
+      font-size: 12px;
+      color: #666;
+    }
+    .popup-content .tap-text {
+      margin-top: 8px;
       font-size: 11px;
-      margin-right: 6px;
+      color: #4A90E2;
+      font-style: italic;
     }
   </style>
 </head>
 <body>
-  <div id="map">
-    <div class="loading">
-      <div class="spinner"></div>
-      <span>Cargando mapa...</span>
-    </div>
-  </div>
-  
+  <div id="map"></div>
   <script>
-    const markersData = ${JSON.stringify(markersData)};
-    const defaultCenter = ${JSON.stringify(defaultCenter)};
-    const markerColor = '${markerColor}';
+    const markers = ${markersJson};
+    const centerLat = ${centerLat};
+    const centerLng = ${centerLng};
     
-    function initMap() {
-      const map = new google.maps.Map(document.getElementById('map'), {
-        zoom: 13,
-        center: defaultCenter,
-        mapTypeControl: false,
-        streetViewControl: false,
-        fullscreenControl: false,
+    const map = L.map('map', {
+      zoomControl: true,
+      attributionControl: false
+    }).setView([centerLat, centerLng], 14);
+    
+    L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
+      maxZoom: 19,
+    }).addTo(map);
+    
+    const bounds = [];
+    
+    markers.forEach((m) => {
+      const icon = L.divIcon({
+        className: '',
+        html: '<div class="custom-marker">' + m.index + '</div>',
+        iconSize: [30, 30],
+        iconAnchor: [15, 15],
+        popupAnchor: [0, -15]
       });
       
-      const bounds = new google.maps.LatLngBounds();
-      const geocoder = new google.maps.Geocoder();
-      let markersProcessed = 0;
+      const marker = L.marker([m.lat, m.lng], { icon: icon }).addTo(map);
+      bounds.push([m.lat, m.lng]);
       
-      markersData.forEach((data, index) => {
-        if (!data.direccion || data.direccion === 'Sin dirección') {
-          markersProcessed++;
-          return;
-        }
-        
-        // Add delay to avoid rate limiting
-        setTimeout(() => {
-          geocoder.geocode({ address: data.direccion }, (results, status) => {
-            markersProcessed++;
-            
-            if (status === 'OK' && results[0]) {
-              const position = results[0].geometry.location;
-              
-              const marker = new google.maps.Marker({
-                map: map,
-                position: position,
-                title: data.nombre,
-                label: {
-                  text: String(data.index),
-                  color: 'white',
-                  fontSize: '11px',
-                  fontWeight: 'bold'
-                },
-                icon: {
-                  path: google.maps.SymbolPath.CIRCLE,
-                  fillColor: markerColor,
-                  fillOpacity: 1,
-                  strokeColor: 'white',
-                  strokeWeight: 2,
-                  scale: 15,
-                }
-              });
-              
-              bounds.extend(position);
-              
-              marker.addListener('click', () => {
-                window.ReactNativeWebView.postMessage(JSON.stringify({
-                  type: 'markerClick',
-                  data: data
-                }));
-              });
-              
-              // Fit bounds after all markers
-              if (markersProcessed === markersData.length) {
-                if (!bounds.isEmpty()) {
-                  map.fitBounds(bounds, { padding: 50 });
-                }
-              }
-            }
-          });
-        }, index * 200); // 200ms delay between each geocode
+      // Popup
+      marker.bindPopup(
+        '<div class="popup-content">' +
+        '<h3>' + m.nombre + '</h3>' +
+        '<p>' + m.direccion + '</p>' +
+        '<p class="tap-text">Toca para ver más</p>' +
+        '</div>'
+      );
+      
+      marker.on('click', () => {
+        window.ReactNativeWebView.postMessage(JSON.stringify({
+          type: 'markerClick',
+          data: m
+        }));
       });
-      
-      // If no markers, still notify ready
-      if (markersData.length === 0) {
-        window.ReactNativeWebView.postMessage(JSON.stringify({ type: 'mapReady' }));
-      }
-    }
+    });
     
-    // Error handler
-    function handleError() {
-      document.getElementById('map').innerHTML = '<div class="loading">Error al cargar el mapa</div>';
+    // Fit all markers
+    if (bounds.length > 1) {
+      map.fitBounds(bounds, { padding: [30, 30] });
+    } else if (bounds.length === 1) {
+      map.setView(bounds[0], 15);
     }
   </script>
-  <script 
-    src="https://maps.googleapis.com/maps/api/js?key=AIzaSyBFw0Qbyq9zTFTd-tUY6dZWTgaQzuU17R8&callback=initMap" 
-    async 
-    defer
-    onerror="handleError()"
-  ></script>
 </body>
 </html>`;
   };
@@ -257,30 +270,25 @@ export default function MapScreen() {
         if (person) {
           setSelectedPerson(person);
         }
-      } else if (message.type === 'mapReady') {
-        setMapReady(true);
       }
     } catch (error) {
-      console.error('Error parsing webview message:', error);
+      console.error('Error parsing message:', error);
     }
   };
 
   const openNavigation = () => {
     if (!selectedPerson) return;
-    
     const address = encodeURIComponent(selectedPerson.direccion);
-    if (Platform.OS === 'web') {
-      Linking.openURL(`https://www.google.com/maps/search/?api=1&query=${address}`);
-    } else if (Platform.OS === 'ios') {
+    
+    if (Platform.OS === 'ios') {
       Linking.openURL(`maps://app?q=${address}`);
     } else {
-      Linking.openURL(`google.navigation:q=${address}`);
+      Linking.openURL(`https://www.google.com/maps/search/?api=1&query=${address}`);
     }
   };
 
   const openWhatsApp = () => {
-    if (!selectedPerson || !selectedPerson.whatsapp) return;
-    
+    if (!selectedPerson?.whatsapp) return;
     const phone = selectedPerson.whatsapp.replace(/\D/g, '');
     Linking.openURL(`https://wa.me/${phone}`);
   };
@@ -291,35 +299,31 @@ export default function MapScreen() {
   };
 
   const dynamicStyles = {
-    container: {
-      backgroundColor: isDarkMode ? '#1a1a2e' : '#F5F7FA',
-    },
-    header: {
-      backgroundColor: isDarkMode ? '#16213e' : '#fff',
-      borderBottomColor: isDarkMode ? '#0f3460' : '#E1E8ED',
-    },
-    title: {
-      color: isDarkMode ? '#fff' : '#2C3E50',
-    },
-    infoPanel: {
-      backgroundColor: isDarkMode ? '#16213e' : '#fff',
-    },
-    text: {
-      color: isDarkMode ? '#E1E8ED' : '#2C3E50',
-    },
-    subtext: {
-      color: isDarkMode ? '#95A5A6' : '#7F8C8D',
-    },
+    container: { backgroundColor: isDarkMode ? '#1a1a2e' : '#F5F7FA' },
+    header: { backgroundColor: isDarkMode ? '#16213e' : '#fff', borderBottomColor: isDarkMode ? '#0f3460' : '#E1E8ED' },
+    title: { color: isDarkMode ? '#fff' : '#2C3E50' },
+    infoPanel: { backgroundColor: isDarkMode ? '#16213e' : '#fff' },
+    text: { color: isDarkMode ? '#E1E8ED' : '#2C3E50' },
+    subtext: { color: isDarkMode ? '#95A5A6' : '#7F8C8D' },
   };
 
   if (loading) {
     return (
       <View style={[styles.container, styles.centered, dynamicStyles.container]}>
         <ActivityIndicator size="large" color={tipoColors[tipo] || '#4A90E2'} />
-        <Text style={[styles.loadingText, dynamicStyles.text]}>Cargando...</Text>
+        <Text style={[styles.loadingText, dynamicStyles.text]}>
+          {geocodingProgress > 0 ? `Ubicando direcciones... ${geocodingProgress}%` : 'Cargando...'}
+        </Text>
+        {allPersons.length > 0 && (
+          <Text style={[styles.loadingSubtext, dynamicStyles.subtext]}>
+            {geocodedPersons.length} de {allPersons.length} ubicadas
+          </Text>
+        )}
       </View>
     );
   }
+
+  const mapHtml = generateMapHtml();
 
   return (
     <View style={[styles.container, dynamicStyles.container]}>
@@ -329,35 +333,32 @@ export default function MapScreen() {
           <Ionicons name="arrow-back" size={24} color={isDarkMode ? '#fff' : '#2C3E50'} />
         </TouchableOpacity>
         <View style={styles.headerTitleContainer}>
-          <Ionicons 
-            name={tipoIcons[tipo] as any} 
-            size={24} 
-            color={tipoColors[tipo] || '#4A90E2'} 
-          />
+          <Ionicons name={tipoIcons[tipo] as any} size={24} color={tipoColors[tipo]} />
           <Text style={[styles.title, dynamicStyles.title]}>{tipo}</Text>
         </View>
         <View style={[styles.badge, { backgroundColor: tipoColors[tipo] }]}>
-          <Text style={styles.badgeText}>{allPersons.length}</Text>
+          <Text style={styles.badgeText}>{geocodedPersons.length}/{allPersons.length}</Text>
         </View>
       </View>
 
       {/* Map */}
-      {allPersons.length > 0 ? (
+      {mapHtml ? (
         <WebView
           ref={webViewRef}
           style={styles.map}
-          source={{ html: generateMapHtml() }}
+          source={{ html: mapHtml }}
           onMessage={handleWebViewMessage}
           javaScriptEnabled={true}
           domStorageEnabled={true}
-          scrollEnabled={true}
-          onError={(e) => console.error('WebView error:', e)}
         />
       ) : (
         <View style={[styles.map, styles.centered]}>
           <Ionicons name="map-outline" size={64} color="#BDC3C7" />
           <Text style={[styles.emptyText, dynamicStyles.text]}>
-            No hay personas de tipo {tipo}
+            No se pudieron ubicar direcciones
+          </Text>
+          <Text style={[styles.emptySubtext, dynamicStyles.subtext]}>
+            Total: {allPersons.length} personas
           </Text>
         </View>
       )}
@@ -365,9 +366,7 @@ export default function MapScreen() {
       {/* Info Panel */}
       {selectedPerson && (
         <View style={[styles.infoPanel, dynamicStyles.infoPanel]}>
-          <View style={styles.infoPanelHeader}>
-            <View style={styles.infoPanelDrag} />
-          </View>
+          <View style={styles.infoPanelDrag} />
           
           <Text style={[styles.infoAddress, dynamicStyles.subtext]} numberOfLines={2}>
             {selectedPerson.direccion}
@@ -375,37 +374,32 @@ export default function MapScreen() {
           
           <View style={styles.infoNameRow}>
             <Ionicons name="person-outline" size={20} color={tipoColors[tipo]} />
-            <Text style={[styles.infoName, { color: tipoColors[tipo] }]}>
-              {selectedPerson.nombre}
-            </Text>
+            <Text style={[styles.infoName, { color: tipoColors[tipo] }]}>{selectedPerson.nombre}</Text>
           </View>
           
-          <Text style={[styles.infoIndex, dynamicStyles.subtext]}>
-            #{selectedPerson.row_index}
-          </Text>
+          <Text style={[styles.infoIndex, dynamicStyles.subtext]}>#{selectedPerson.row_index}</Text>
 
-          {/* Action buttons */}
           <View style={styles.actionButtons}>
             <TouchableOpacity style={styles.actionBtn} onPress={() => setSelectedPerson(null)}>
-              <Ionicons name="close-circle-outline" size={26} color="#95A5A6" />
+              <Ionicons name="close-circle-outline" size={28} color="#95A5A6" />
             </TouchableOpacity>
             
             {selectedPerson.whatsapp && (
               <TouchableOpacity style={styles.actionBtn} onPress={openWhatsApp}>
-                <Ionicons name="logo-whatsapp" size={26} color="#25D366" />
+                <Ionicons name="logo-whatsapp" size={28} color="#25D366" />
               </TouchableOpacity>
             )}
             
             <TouchableOpacity style={styles.actionBtn} onPress={openNavigation}>
-              <Ionicons name="navigate" size={26} color="#E74C3C" />
+              <Ionicons name="navigate" size={28} color="#E74C3C" />
             </TouchableOpacity>
             
             <TouchableOpacity style={styles.actionBtn} onPress={goToPersonDetail}>
-              <Ionicons name="create-outline" size={26} color="#4A90E2" />
+              <Ionicons name="create-outline" size={28} color="#4A90E2" />
             </TouchableOpacity>
             
             <TouchableOpacity style={styles.actionBtn} onPress={openNavigation}>
-              <Ionicons name="car" size={26} color="#2C3E50" />
+              <Ionicons name="car" size={28} color="#2C3E50" />
             </TouchableOpacity>
           </View>
         </View>
@@ -415,13 +409,8 @@ export default function MapScreen() {
 }
 
 const styles = StyleSheet.create({
-  container: {
-    flex: 1,
-  },
-  centered: {
-    justifyContent: 'center',
-    alignItems: 'center',
-  },
+  container: { flex: 1 },
+  centered: { justifyContent: 'center', alignItems: 'center' },
   header: {
     padding: 12,
     paddingTop: 50,
@@ -433,44 +422,17 @@ const styles = StyleSheet.create({
     left: 0,
     right: 0,
     zIndex: 100,
-    backgroundColor: 'rgba(255,255,255,0.95)',
   },
-  backButton: {
-    padding: 8,
-  },
-  headerTitleContainer: {
-    flex: 1,
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 8,
-    marginLeft: 8,
-  },
-  title: {
-    fontSize: 18,
-    fontWeight: 'bold',
-  },
-  badge: {
-    paddingHorizontal: 10,
-    paddingVertical: 4,
-    borderRadius: 12,
-  },
-  badgeText: {
-    color: '#fff',
-    fontWeight: '600',
-    fontSize: 13,
-  },
-  map: {
-    flex: 1,
-    marginTop: 85,
-  },
-  loadingText: {
-    marginTop: 16,
-    fontSize: 16,
-  },
-  emptyText: {
-    marginTop: 16,
-    fontSize: 16,
-  },
+  backButton: { padding: 8 },
+  headerTitleContainer: { flex: 1, flexDirection: 'row', alignItems: 'center', gap: 8, marginLeft: 8 },
+  title: { fontSize: 18, fontWeight: 'bold' },
+  badge: { paddingHorizontal: 10, paddingVertical: 4, borderRadius: 12 },
+  badgeText: { color: '#fff', fontWeight: '600', fontSize: 13 },
+  map: { flex: 1, marginTop: 85 },
+  loadingText: { marginTop: 16, fontSize: 16 },
+  loadingSubtext: { marginTop: 8, fontSize: 14 },
+  emptyText: { marginTop: 16, fontSize: 16 },
+  emptySubtext: { marginTop: 8, fontSize: 14 },
   infoPanel: {
     position: 'absolute',
     bottom: 0,
@@ -486,42 +448,11 @@ const styles = StyleSheet.create({
     shadowRadius: 8,
     elevation: 10,
   },
-  infoPanelHeader: {
-    alignItems: 'center',
-    marginBottom: 12,
-  },
-  infoPanelDrag: {
-    width: 40,
-    height: 4,
-    backgroundColor: '#BDC3C7',
-    borderRadius: 2,
-  },
-  infoAddress: {
-    fontSize: 14,
-    marginBottom: 8,
-  },
-  infoNameRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 8,
-    marginBottom: 4,
-  },
-  infoName: {
-    fontSize: 17,
-    fontWeight: '600',
-  },
-  infoIndex: {
-    fontSize: 13,
-    marginBottom: 16,
-  },
-  actionButtons: {
-    flexDirection: 'row',
-    justifyContent: 'space-around',
-    borderTopWidth: 1,
-    borderTopColor: '#E1E8ED',
-    paddingTop: 14,
-  },
-  actionBtn: {
-    padding: 10,
-  },
+  infoPanelDrag: { width: 40, height: 4, backgroundColor: '#BDC3C7', borderRadius: 2, alignSelf: 'center', marginBottom: 12 },
+  infoAddress: { fontSize: 14, marginBottom: 8 },
+  infoNameRow: { flexDirection: 'row', alignItems: 'center', gap: 8, marginBottom: 4 },
+  infoName: { fontSize: 17, fontWeight: '600' },
+  infoIndex: { fontSize: 13, marginBottom: 16 },
+  actionButtons: { flexDirection: 'row', justifyContent: 'space-around', borderTopWidth: 1, borderTopColor: '#E1E8ED', paddingTop: 14 },
+  actionBtn: { padding: 10 },
 });
